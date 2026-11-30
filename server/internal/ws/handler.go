@@ -2,10 +2,7 @@ package ws
 
 import (
 	"log/slog"
-	"net"
 	"net/http"
-	"net/url"
-	"strings"
 	"time"
 
 	"classroom-arena/server/internal/config"
@@ -32,37 +29,9 @@ func NewHandler(manager *rooms.Manager, data *config.GameData, logger *slog.Logg
 		Upgrader: websocket.Upgrader{
 			ReadBufferSize:  1024,
 			WriteBufferSize: 1024,
-			CheckOrigin:     allowedOrigin,
+			CheckOrigin:     func(_ *http.Request) bool { return true },
 		},
 	}
-}
-
-func allowedOrigin(r *http.Request) bool {
-	origin := r.Header.Get("Origin")
-	if origin == "" {
-		return true
-	}
-	parsed, err := url.Parse(origin)
-	if err != nil || parsed.Hostname() == "" {
-		return false
-	}
-	host := r.Host
-	if host == "" {
-		host = r.Header.Get("Host")
-	}
-	requestHost := host
-	if parsedHost, _, err := net.SplitHostPort(host); err == nil {
-		requestHost = parsedHost
-	}
-	originHost := parsed.Hostname()
-	if strings.EqualFold(originHost, requestHost) {
-		return true
-	}
-	return isLoopback(originHost) && isLoopback(requestHost)
-}
-
-func isLoopback(host string) bool {
-	return strings.EqualFold(host, "localhost") || host == "127.0.0.1" || host == "::1"
 }
 
 func (h *Handler) ServeHTTP(writer http.ResponseWriter, request *http.Request) {

@@ -136,12 +136,12 @@ func (m *Manager) stepRoomLocked(room *Room, now int64, dt float64) tickOutcome 
 		plane := m.data.Plane(player.PlaneID)
 		simulation.AdvanceFlight(&player.FlightBody, player.Input, plane, dt)
 
-		deskHit := simulation.ResolveDeskCollisions(&player.FlightBody, m.data)
+		solidHit := simulation.ResolveSolidCollisions(&player.FlightBody, m.data)
 		bounds := simulation.ClampToWorld(player.Position, m.data)
 		player.Position = bounds.Position
 
 		if !player.Parked && now >= player.InvulnerableUntil &&
-			(deskHit || bounds.Hit) && player.Speed > 8 && now >= player.DamageCooldownUntil {
+			solidHit && player.Speed > 8 && now >= player.DamageCooldownUntil {
 			damage := math.Min(player.HP, m.data.CollisionDamage)
 			player.HP -= damage
 			player.DamageCooldownUntil = now + m.data.CollisionCooldownMs
@@ -163,7 +163,7 @@ func (m *Manager) stepRoomLocked(room *Room, now int64, dt float64) tickOutcome 
 		bullet.Position = bullet.Position.Add(bullet.Direction.Scale(bullet.Speed * dt))
 
 		remove := bullet.TTL <= 0 || simulation.BulletHitsWorld(bullet.Position, m.data)
-		if !remove && simulation.BulletHitsDesk(bullet.Position, m.data) {
+		if !remove && simulation.BulletHitsSolid(bullet.Position, m.data) {
 			m.emitLocked(room, &outcome.events, "collision", now, nil, nil, vec3Ptr(bullet.Position), nil)
 			remove = true
 		}

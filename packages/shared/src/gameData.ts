@@ -1,5 +1,6 @@
 import {
   BULLET_RADIUS,
+  CAMPUS,
   COLLISION_COOLDOWN_MS,
   COLLISION_DAMAGE,
   DESK_COLLIDERS,
@@ -19,6 +20,7 @@ import {
   type Aabb,
   type Vec3
 } from './constants';
+import { SOLID_COLLIDERS } from './layout';
 import { PLANES, type PlaneConfig } from './planes';
 
 export interface GameData {
@@ -35,6 +37,11 @@ export interface GameData {
     height: number;
     wallThickness: number;
   };
+  campus: {
+    width: number;
+    depth: number;
+    height: number;
+  };
   minFlightHeight: number;
   playerRadius: number;
   bulletRadius: number;
@@ -43,6 +50,7 @@ export interface GameData {
   spawnRotation: Vec3;
   spawnPoints: Vec3[];
   deskColliders: Aabb[];
+  solidColliders: Aabb[];
   planes: PlaneConfig[];
   playerColors: string[];
 }
@@ -57,6 +65,7 @@ export function buildGameData(): GameData {
     maxPlayers: MAX_PLAYERS,
     roomCodeLength: ROOM_CODE_LENGTH,
     world: { ...WORLD },
+    campus: { ...CAMPUS },
     minFlightHeight: MIN_FLIGHT_HEIGHT,
     playerRadius: PLAYER_RADIUS,
     bulletRadius: BULLET_RADIUS,
@@ -65,6 +74,10 @@ export function buildGameData(): GameData {
     spawnRotation: [...SPAWN_ROTATION],
     spawnPoints: SPAWN_POINTS.map((point) => [...point]),
     deskColliders: DESK_COLLIDERS.map((box) => ({
+      min: [...box.min],
+      max: [...box.max]
+    })),
+    solidColliders: SOLID_COLLIDERS.map((box) => ({
       min: [...box.min],
       max: [...box.max]
     })),

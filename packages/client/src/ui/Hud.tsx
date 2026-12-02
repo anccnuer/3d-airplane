@@ -1,6 +1,18 @@
 import { useMemo } from 'react';
 import { Crosshair, Gauge, HeartPulse, Mountain, Radar, Target } from 'lucide-react';
-import { DESK_COLLIDERS, WORLD } from '@classroom-arena/shared';
+import {
+  CAMPUS,
+  CAMPUS_BUILDINGS,
+  CAMPUS_COURTS,
+  CAMPUS_COURT_SPLIT_X,
+  CAMPUS_GREEN_BELT,
+  CAMPUS_PITCH,
+  CAMPUS_SAND_PIT,
+  CAMPUS_TRACK_RECT,
+  DESK_COLLIDERS,
+  WINDOW_OPENING,
+  WORLD
+} from '@classroom-arena/shared';
 import type { HudState } from '../game/ThreeGame';
 import { cn } from '../lib/utils';
 
@@ -20,14 +32,23 @@ interface HudProps {
 }
 
 const MAP_WIDTH = 180;
-const MAP_HEIGHT = 140;
+const MAP_HEIGHT = 150;
 
 function mapX(x: number): number {
-  return ((x + WORLD.width / 2) / WORLD.width) * MAP_WIDTH;
+  return ((x + CAMPUS.width / 2) / CAMPUS.width) * MAP_WIDTH;
 }
 
 function mapZ(z: number): number {
-  return ((z + WORLD.depth / 2) / WORLD.depth) * MAP_HEIGHT;
+  return ((z + CAMPUS.depth / 2) / CAMPUS.depth) * MAP_HEIGHT;
+}
+
+function mapRect(rect: { minX: number; maxX: number; minZ: number; maxZ: number }) {
+  return {
+    x: mapX(rect.minX),
+    y: mapZ(rect.minZ),
+    width: ((rect.maxX - rect.minX) / CAMPUS.width) * MAP_WIDTH,
+    height: ((rect.maxZ - rect.minZ) / CAMPUS.depth) * MAP_HEIGHT
+  };
 }
 
 export function Hud({ hud, killFeed, radarPlayers, hitFlash }: HudProps) {
@@ -36,11 +57,38 @@ export function Hud({ hud, killFeed, radarPlayers, hitFlash }: HudProps) {
       DESK_COLLIDERS.map((desk) => ({
         x: mapX(desk.min[0]),
         y: mapZ(desk.min[2]),
-        width: ((desk.max[0] - desk.min[0]) / WORLD.width) * MAP_WIDTH,
-        height: ((desk.max[2] - desk.min[2]) / WORLD.depth) * MAP_HEIGHT
+        width: ((desk.max[0] - desk.min[0]) / CAMPUS.width) * MAP_WIDTH,
+        height: ((desk.max[2] - desk.min[2]) / CAMPUS.depth) * MAP_HEIGHT
       })),
     []
   );
+
+  const staticMap = useMemo(() => {
+    const track = mapRect(CAMPUS_TRACK_RECT);
+    const pitch = mapRect(CAMPUS_PITCH);
+    return {
+      room: mapRect({
+        minX: -WORLD.width / 2,
+        maxX: WORLD.width / 2,
+        minZ: -WORLD.depth / 2,
+        maxZ: WORLD.depth / 2
+      }),
+      track,
+      trackRadius: ((CAMPUS_TRACK_RECT.maxX - CAMPUS_TRACK_RECT.minX) / 2 / CAMPUS.width) * MAP_WIDTH,
+      pitch,
+      pitchCenterZ: mapZ((CAMPUS_PITCH.minZ + CAMPUS_PITCH.maxZ) / 2),
+      courts: mapRect(CAMPUS_COURTS),
+      courtSplitX: mapX(CAMPUS_COURT_SPLIT_X),
+      sandPit: mapRect(CAMPUS_SAND_PIT),
+      belt: CAMPUS_GREEN_BELT.map((belt) => mapRect(belt)),
+      buildings: CAMPUS_BUILDINGS.map((building) => ({ ...mapRect(building), color: building.wall })),
+      window: {
+        x: mapX(WINDOW_OPENING.x),
+        y1: mapZ(WINDOW_OPENING.zMin),
+        y2: mapZ(WINDOW_OPENING.zMax)
+      }
+    };
+  }, []);
 
   const hpRatio = Math.max(0, Math.min(1, hud.hp / Math.max(1, hud.maxHp)));
   const spread = Math.min(18, 6 + hud.speed / 18);
@@ -130,10 +178,51 @@ export function Hud({ hud, killFeed, radarPlayers, hitFlash }: HudProps) {
       <section className="hud-panel absolute bottom-6 left-6 rounded-[13px_9px_14px_8px] p-3">
         <div className="mb-2 flex items-center gap-2 text-xs text-ink-muted">
           <Radar size={14} className="text-sky" aria-hidden="true" />
-          教室雷达
+          校园雷达
         </div>
-        <svg width={MAP_WIDTH} height={MAP_HEIGHT} className="rounded-[10px_7px_11px_8px] border border-line" aria-label="教室雷达">
-          <rect x={0} y={0} width={MAP_WIDTH} height={MAP_HEIGHT} fill="#f2e9d6" />
+        <svg width={MAP_WIDTH} height={MAP_HEIGHT} className="rounded-[10px_7px_11px_8px] border border-line" aria-label="校园雷达">
+          <rect x={0} y={0} width={MAP_WIDTH} height={MAP_HEIGHT} fill="#d9d6cf" />
+          {staticMap.belt.map((belt, index) => (
+            <rect key={`belt-${index}`} {...belt} fill="#a8c79a" />
+          ))}
+          <rect
+            {...staticMap.track}
+            rx={staticMap.trackRadius}
+            ry={staticMap.trackRadius}
+            fill="#c98a74"
+          />
+          <rect {...staticMap.pitch} fill="#8fbf72" stroke="#e9f0df" strokeWidth={1} />
+          <line
+            x1={staticMap.pitch.x}
+            y1={staticMap.pitchCenterZ}
+            x2={staticMap.pitch.x + staticMap.pitch.width}
+            y2={staticMap.pitchCenterZ}
+            stroke="#e9f0df"
+            strokeWidth={1}
+          />
+          <rect {...staticMap.courts} fill="#7bc0cf" stroke="#e9f0df" strokeWidth={1} />
+          <line
+            x1={staticMap.courtSplitX}
+            y1={staticMap.courts.y}
+            x2={staticMap.courtSplitX}
+            y2={staticMap.courts.y + staticMap.courts.height}
+            stroke="#e9f0df"
+            strokeWidth={1}
+          />
+          <rect {...staticMap.sandPit} fill="#d9b276" opacity={0.9} />
+          {staticMap.buildings.map((building, index) => {
+            const { color, ...rect } = building;
+            return (
+              <rect
+                key={`building-${index}`}
+                {...rect}
+                fill={color}
+                stroke="#5f6670"
+                strokeWidth={0.8}
+              />
+            );
+          })}
+          <rect {...staticMap.room} fill="#f2e9d6" stroke="#8a7a62" strokeWidth={1} />
           {desks.map((desk, index) => (
             <rect
               key={index}
@@ -141,12 +230,19 @@ export function Hud({ hud, killFeed, radarPlayers, hitFlash }: HudProps) {
               y={desk.y}
               width={desk.width}
               height={desk.height}
-              rx={1}
+              rx={0.5}
               fill="#c49a6c"
               opacity={0.72}
             />
           ))}
-          <rect x={0} y={0} width={MAP_WIDTH} height={5} fill="#5e8566" />
+          <line
+            x1={staticMap.window.x}
+            y1={staticMap.window.y1}
+            x2={staticMap.window.x}
+            y2={staticMap.window.y2}
+            stroke="#8fc5e8"
+            strokeWidth={3}
+          />
           {radarPlayers.map((player) => (
             <circle
               key={player.id}

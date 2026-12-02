@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { PLANE_SCALE } from '@classroom-arena/shared';
+import { createCampus, type CampusScene } from './campus';
 import { createClassroom, type ClassroomScene } from './classroom';
 import { disposeObject3D } from './disposal';
 import { createPlaneMesh, getPlanePropellers, type PlaneMesh } from './planeFactory';
@@ -11,7 +12,8 @@ const DUSK = '#4c4a46';
 
 /** 环绕中心：教室前方、黑板一侧。 */
 const ORBIT_CENTER = new THREE.Vector3(0, 4, -2);
-const ORBIT_RADIUS = 20;
+/** 略小于教室短边一半，避免机位绕到墙外看到墙体背面。 */
+const ORBIT_RADIUS = 17.5;
 const ORBIT_HEIGHT = 6.5;
 const ORBIT_PERIOD_SECONDS = 80;
 
@@ -37,6 +39,7 @@ export class LobbyScene {
   private readonly scene = new THREE.Scene();
   private readonly camera: THREE.PerspectiveCamera;
   private readonly classroom: ClassroomScene;
+  private readonly campus: CampusScene;
   private readonly patrols: PatrolPlane[] = [];
   private readonly reducedMotion: boolean;
   private frameId = 0;
@@ -60,13 +63,13 @@ export class LobbyScene {
     sharedRenderer.attach(container);
 
     this.scene.background = new THREE.Color(DUSK);
-    this.scene.fog = new THREE.Fog(DUSK, 30, 75);
+    this.scene.fog = new THREE.Fog(DUSK, 40, 220);
 
     this.camera = new THREE.PerspectiveCamera(
       62,
       container.clientWidth / Math.max(container.clientHeight, 1),
       0.1,
-      200
+      500
     );
 
     const lights = createAmbientLights();
@@ -74,6 +77,10 @@ export class LobbyScene {
 
     this.classroom = createClassroom();
     this.scene.add(this.classroom.group);
+
+    // 窗外校园沿用大厅暮色，不再叠加白天的天空穹顶。
+    this.campus = createCampus({ skyDome: false });
+    this.scene.add(this.campus.group);
 
     for (const spec of PATROL_SPECS) {
       const mesh = createPlaneMesh(spec.planeId, spec.tint);
@@ -172,8 +179,9 @@ export class LobbyScene {
     }
     this.patrols.length = 0;
 
-    this.scene.remove(this.classroom.group);
+    this.scene.remove(this.classroom.group, this.campus.group);
     this.classroom.dispose();
+    this.campus.dispose();
 
     sharedRenderer.detach(this.container);
   }

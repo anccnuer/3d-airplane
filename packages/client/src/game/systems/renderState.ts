@@ -1,7 +1,7 @@
 import {
+  CAMPUS,
   MIN_FLIGHT_HEIGHT,
   PLAYER_RADIUS,
-  WORLD,
   clamp,
   lerp,
   lerpAngle,
@@ -32,9 +32,9 @@ function distance(a: Vec3, b: Vec3): number {
 function clampPosition(position: Vec3): Vec3 {
   const radius = PLAYER_RADIUS;
   return [
-    clamp(position[0], -WORLD.width / 2 + radius, WORLD.width / 2 - radius),
-    clamp(position[1], MIN_FLIGHT_HEIGHT, WORLD.height - radius),
-    clamp(position[2], -WORLD.depth / 2 + radius, WORLD.depth / 2 - radius)
+    clamp(position[0], -CAMPUS.width / 2 + radius, CAMPUS.width / 2 - radius),
+    clamp(position[1], MIN_FLIGHT_HEIGHT, CAMPUS.height - radius),
+    clamp(position[2], -CAMPUS.depth / 2 + radius, CAMPUS.depth / 2 - radius)
   ];
 }
 

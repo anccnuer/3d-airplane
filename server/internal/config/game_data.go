@@ -52,6 +52,7 @@ type GameData struct {
 	MaxPlayers               int      `json:"maxPlayers"`
 	RoomCodeLength           int      `json:"roomCodeLength"`
 	World                    World    `json:"world"`
+	Campus                   World    `json:"campus"`
 	MinFlightHeight          float64  `json:"minFlightHeight"`
 	PlayerRadius             float64  `json:"playerRadius"`
 	BulletRadius             float64  `json:"bulletRadius"`
@@ -60,6 +61,7 @@ type GameData struct {
 	SpawnRotation            Vec3     `json:"spawnRotation"`
 	SpawnPoints              []Vec3   `json:"spawnPoints"`
 	DeskColliders            []Aabb   `json:"deskColliders"`
+	SolidColliders           []Aabb   `json:"solidColliders"`
 	Planes                   []Plane  `json:"planes"`
 	PlayerColors             []string `json:"playerColors"`
 }

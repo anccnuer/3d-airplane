@@ -24,6 +24,13 @@ export const WORLD = {
   wallThickness: 0.4 * CLASSROOM_SCALE
 } as const;
 
+/** 教室之外的校园空域边界；教室位于校园中心，西墙中部窗通向操场。 */
+export const CAMPUS = {
+  width: 180,
+  depth: 150,
+  height: 60
+} as const;
+
 export const MIN_FLIGHT_HEIGHT = 0.7 * CLASSROOM_SCALE;
 export const PLAYER_RADIUS = 0.62 * PLANE_SCALE;
 export const BULLET_RADIUS = 0.12;

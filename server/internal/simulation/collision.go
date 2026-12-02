@@ -67,12 +67,12 @@ func resolveSphereAabb(position config.Vec3, radius float64, box config.Aabb) Co
 func ClampToWorld(position config.Vec3, data *config.GameData) CollisionResult {
 	result := CollisionResult{Position: position, Hit: false}
 	radius := data.PlayerRadius
-	minX := -data.World.Width/2 + radius
-	maxX := data.World.Width/2 - radius
-	minZ := -data.World.Depth/2 + radius
-	maxZ := data.World.Depth/2 - radius
+	minX := -data.Campus.Width/2 + radius
+	maxX := data.Campus.Width/2 - radius
+	minZ := -data.Campus.Depth/2 + radius
+	maxZ := data.Campus.Depth/2 - radius
 	minY := data.MinFlightHeight
-	maxY := data.World.Height - radius
+	maxY := data.Campus.Height - radius
 
 	if result.Position[0] < minX {
 		result.Position[0] = minX
@@ -98,36 +98,39 @@ func ClampToWorld(position config.Vec3, data *config.GameData) CollisionResult {
 	return result
 }
 
-func ResolveDeskCollisions(body *FlightBody, data *config.GameData) bool {
+func ResolveSolidCollisions(body *FlightBody, data *config.GameData) bool {
 	collided := false
-	index := GetDeskIndex(data)
-	for _, desk := range index.Query(body.Position, data.PlayerRadius) {
-		result := resolveSphereAabb(body.Position, data.PlayerRadius, desk)
+	index := GetSolidIndex(data)
+	for _, solid := range index.Query(body.Position, data.PlayerRadius) {
+		result := resolveSphereAabb(body.Position, data.PlayerRadius, solid.Box)
 		if !result.Hit {
 			continue
 		}
 		body.Position = result.Position
-		body.Speed *= 0.82
+		if solid.Damp {
+			body.Speed *= 0.82
+		}
 		collided = true
 	}
 	return collided
 }
 
 func BulletHitsWorld(position config.Vec3, data *config.GameData) bool {
-	halfWidth := data.World.Width / 2
-	halfDepth := data.World.Depth / 2
+	halfWidth := data.Campus.Width / 2
+	halfDepth := data.Campus.Depth / 2
 	return position[0] < -halfWidth || position[0] > halfWidth ||
-		position[1] < 0 || position[1] > data.World.Height ||
+		position[1] < 0 || position[1] > data.Campus.Height ||
 		position[2] < -halfDepth || position[2] > halfDepth
 }
 
-func BulletHitsDesk(position config.Vec3, data *config.GameData) bool {
+func BulletHitsSolid(position config.Vec3, data *config.GameData) bool {
 	padding := data.BulletRadius
-	index := GetDeskIndex(data)
-	for _, desk := range index.Query(position, padding) {
-		if position[0] >= desk.Min[0]-padding && position[0] <= desk.Max[0]+padding &&
-			position[1] >= desk.Min[1]-padding && position[1] <= desk.Max[1]+padding &&
-			position[2] >= desk.Min[2]-padding && position[2] <= desk.Max[2]+padding {
+	index := GetSolidIndex(data)
+	for _, solid := range index.Query(position, padding) {
+		box := solid.Box
+		if position[0] >= box.Min[0]-padding && position[0] <= box.Max[0]+padding &&
+			position[1] >= box.Min[1]-padding && position[1] <= box.Max[1]+padding &&
+			position[2] >= box.Min[2]-padding && position[2] <= box.Max[2]+padding {
 			return true
 		}
 	}

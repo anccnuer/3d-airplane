@@ -1,11 +1,13 @@
 import * as THREE from 'three';
 import {
+  CAMERA_SOLIDS,
+  CAMPUS,
   PLAYER_COLORS,
   TICK_RATE,
-  WORLD,
   clamp,
   forwardFromRotation,
   getPlane,
+  type Aabb,
   type GameEvent,
   type PlayerState,
   type PublicPlayer,
@@ -14,6 +16,7 @@ import {
   type Vec3
 } from '@classroom-arena/shared';
 import { sharedRenderer } from './render/Renderer';
+import { createCampus } from './scene/campus';
 import { createClassroom } from './scene/classroom';
 import { disposeObject3D } from './scene/disposal';
 import { Effects } from './scene/effects';
@@ -58,6 +61,38 @@ interface PlaneView {
   alive: boolean;
 }
 
+/** 返回从 origin 沿 target 方向的 AABB 最近命中距离；未命中返回 null。 */
+function rayAabbDistance(origin: Vec3, target: THREE.Vector3, box: Aabb): number | null {
+  const deltaX = target.x - origin[0];
+  const deltaY = target.y - origin[1];
+  const deltaZ = target.z - origin[2];
+  const length = Math.hypot(deltaX, deltaY, deltaZ);
+  if (length < 1e-6) return null;
+
+  const direction: Vec3 = [deltaX / length, deltaY / length, deltaZ / length];
+  const axes: Array<[number, number, number, number]> = [
+    [origin[0], direction[0], box.min[0], box.max[0]],
+    [origin[1], direction[1], box.min[1], box.max[1]],
+    [origin[2], direction[2], box.min[2], box.max[2]]
+  ];
+
+  let near = 0;
+  let far = length;
+  for (const [start, step, min, max] of axes) {
+    if (Math.abs(step) < 1e-8) {
+      if (start < min || start > max) return null;
+      continue;
+    }
+    let enter = (min - start) / step;
+    let exit = (max - start) / step;
+    if (enter > exit) [enter, exit] = [exit, enter];
+    if (enter > near) near = enter;
+    if (exit < far) far = exit;
+    if (near > far) return null;
+  }
+  return near;
+}
+
 export class ThreeGame {
   private readonly renderer: THREE.WebGLRenderer;
   private readonly scene = new THREE.Scene();
@@ -65,6 +100,7 @@ export class ThreeGame {
   private readonly cameraLookTarget = new THREE.Vector3();
   private lastFrameTime = 0;
   private readonly classroom = createClassroom();
+  private readonly campus = createCampus();
   private readonly effects = new Effects();
   private readonly input: InputSystem;
   private readonly renderState = new RenderStateSystem();
@@ -95,13 +131,13 @@ export class ThreeGame {
       68,
       container.clientWidth / Math.max(container.clientHeight, 1),
       0.1,
-      200
+      600
     );
     this.camera.position.set(0, 5, 14);
 
-    this.scene.background = new THREE.Color('#b9d7ec');
-    this.scene.fog = new THREE.Fog('#b9d7ec', 40, 90);
-    this.scene.add(this.classroom.group, this.effects.group);
+    this.scene.background = new THREE.Color('#dfeaf0');
+    this.scene.fog = new THREE.Fog('#dfeaf0', 70, 320);
+    this.scene.add(this.classroom.group, this.campus.group, this.effects.group);
 
     const hemisphere = new THREE.HemisphereLight('#ffffff', '#8b6f50', 1.5);
     this.scene.add(hemisphere);
@@ -288,9 +324,9 @@ export class ThreeGame {
 
     const forward = forwardFromRotation(local.rotation);
     const desired = new THREE.Vector3(
-      clamp(local.position[0] - forward[0] * 4.2, -WORLD.width / 2 + 1, WORLD.width / 2 - 1),
-      clamp(local.position[1] - forward[1] * 4.2 + 1.7, 1, WORLD.height - 1),
-      clamp(local.position[2] - forward[2] * 4.2, -WORLD.depth / 2 + 1, WORLD.depth / 2 - 1)
+      clamp(local.position[0] - forward[0] * 4.2, -CAMPUS.width / 2 + 1, CAMPUS.width / 2 - 1),
+      clamp(local.position[1] - forward[1] * 4.2 + 1.7, 1, CAMPUS.height - 1),
+      clamp(local.position[2] - forward[2] * 4.2, -CAMPUS.depth / 2 + 1, CAMPUS.depth / 2 - 1)
     );
     const desiredLook = new THREE.Vector3(
       local.position[0] + forward[0] * 6,
@@ -298,14 +334,39 @@ export class ThreeGame {
       local.position[2] + forward[2] * 6
     );
 
+    const resolved = this.resolveCamera(local.position, desired);
     const follow = 1 - Math.exp(-dt * 20);
-    this.camera.position.lerp(desired, follow);
+    this.camera.position.lerp(resolved, follow);
     if (this.cameraLookTarget.lengthSq() === 0) {
       this.cameraLookTarget.copy(desiredLook);
     } else {
       this.cameraLookTarget.lerp(desiredLook, follow);
     }
     this.camera.lookAt(this.cameraLookTarget);
+  }
+
+  /** 从战机到期望机位做 AABB 线段裁剪，避免相机穿进教室墙体或建筑。 */
+  private resolveCamera(origin: Vec3, desired: THREE.Vector3): THREE.Vector3 {
+    const deltaX = desired.x - origin[0];
+    const deltaY = desired.y - origin[1];
+    const deltaZ = desired.z - origin[2];
+    const distance = Math.hypot(deltaX, deltaY, deltaZ);
+    if (distance < 0.001) return desired;
+
+    let nearest = distance;
+    for (const box of CAMERA_SOLIDS) {
+      const hit = rayAabbDistance(origin, desired, box);
+      if (hit !== null && hit > 0.05 && hit < nearest) nearest = hit;
+    }
+    if (nearest >= distance) return desired;
+
+    const safe = Math.max(0.15, nearest - 0.2);
+    const scale = safe / distance;
+    return new THREE.Vector3(
+      origin[0] + deltaX * scale,
+      origin[1] + deltaY * scale,
+      origin[2] + deltaZ * scale
+    );
   }
 
   private buildHud(): HudState {
@@ -344,8 +405,9 @@ export class ThreeGame {
     }
     this.planes.clear();
 
-    this.scene.remove(this.classroom.group, this.effects.group);
+    this.scene.remove(this.classroom.group, this.campus.group, this.effects.group);
     this.classroom.dispose();
+    this.campus.dispose();
     this.effects.dispose();
     sharedRenderer.detach(this.container);
   }

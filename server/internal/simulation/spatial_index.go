@@ -6,42 +6,55 @@ import (
 	"classroom-arena/server/internal/config"
 )
 
-const deskCellSize = 4.0
+const solidCellSize = 8.0
 
 type cellKey struct {
 	x int
 	z int
 }
 
-type DeskIndex struct {
-	cells map[cellKey][]config.Aabb
+// solidEntry 是空间索引中的一条碰撞体。课桌带有阻尼标记，
+// 墙面、屋顶、建筑和围栏不会降低速度，保持“硬撞”手感。
+type solidEntry struct {
+	Box  config.Aabb
+	Damp bool
 }
 
-var deskIndexes sync.Map
+type SolidIndex struct {
+	cells map[cellKey][]solidEntry
+}
 
-func GetDeskIndex(data *config.GameData) *DeskIndex {
-	if value, ok := deskIndexes.Load(data); ok {
-		return value.(*DeskIndex)
+var solidIndexes sync.Map
+
+func GetSolidIndex(data *config.GameData) *SolidIndex {
+	if value, ok := solidIndexes.Load(data); ok {
+		return value.(*SolidIndex)
 	}
-	index := &DeskIndex{cells: make(map[cellKey][]config.Aabb)}
-	for _, desk := range data.DeskColliders {
-		minCell := cellKey{x: int(desk.Min[0] / deskCellSize), z: int(desk.Min[2] / deskCellSize)}
-		maxCell := cellKey{x: int(desk.Max[0] / deskCellSize), z: int(desk.Max[2] / deskCellSize)}
+	index := &SolidIndex{cells: make(map[cellKey][]solidEntry)}
+	add := func(box config.Aabb, damp bool) {
+		minCell := cellKey{x: int(box.Min[0] / solidCellSize), z: int(box.Min[2] / solidCellSize)}
+		maxCell := cellKey{x: int(box.Max[0] / solidCellSize), z: int(box.Max[2] / solidCellSize)}
 		for x := minCell.x; x <= maxCell.x; x++ {
 			for z := minCell.z; z <= maxCell.z; z++ {
 				key := cellKey{x: x, z: z}
-				index.cells[key] = append(index.cells[key], desk)
+				index.cells[key] = append(index.cells[key], solidEntry{Box: box, Damp: damp})
 			}
 		}
 	}
-	actual, _ := deskIndexes.LoadOrStore(data, index)
-	return actual.(*DeskIndex)
+	for _, desk := range data.DeskColliders {
+		add(desk, true)
+	}
+	for _, solid := range data.SolidColliders {
+		add(solid, false)
+	}
+	actual, _ := solidIndexes.LoadOrStore(data, index)
+	return actual.(*SolidIndex)
 }
 
-func (index *DeskIndex) Query(position config.Vec3, radius float64) []config.Aabb {
-	minCell := cellKey{x: int((position[0] - radius) / deskCellSize), z: int((position[2] - radius) / deskCellSize)}
-	maxCell := cellKey{x: int((position[0] + radius) / deskCellSize), z: int((position[2] + radius) / deskCellSize)}
-	result := make([]config.Aabb, 0, 8)
+func (index *SolidIndex) Query(position config.Vec3, radius float64) []solidEntry {
+	minCell := cellKey{x: int((position[0] - radius) / solidCellSize), z: int((position[2] - radius) / solidCellSize)}
+	maxCell := cellKey{x: int((position[0] + radius) / solidCellSize), z: int((position[2] + radius) / solidCellSize)}
+	result := make([]solidEntry, 0, 8)
 	for x := minCell.x; x <= maxCell.x; x++ {
 		for z := minCell.z; z <= maxCell.z; z++ {
 			result = append(result, index.cells[cellKey{x: x, z: z}]...)

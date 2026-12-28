@@ -1,13 +1,11 @@
 import {
   CAMPUS,
-  DESK_COLLIDERS,
   MIN_FLIGHT_HEIGHT,
   PLAYER_RADIUS,
   SPAWN_POINTS,
   type Aabb,
   type Vec3
 } from './constants';
-import { SOLID_COLLIDERS } from './layout';
 import type { PlaneConfig } from './planes';
 import type { InputCommand } from './protocol';
 
@@ -190,29 +188,6 @@ export function clampToWorld(position: Vec3, radius = PLAYER_RADIUS): CollisionR
   }
 
   return result;
-}
-
-export function resolveDeskCollisions(body: FlightBody): boolean {
-  let collided = false;
-
-  for (const desk of DESK_COLLIDERS) {
-    const result = resolveSphereAabb(body.position, PLAYER_RADIUS, desk);
-    if (!result.hit) continue;
-
-    body.position = result.position;
-    body.speed *= 0.82;
-    collided = true;
-  }
-
-  for (const solid of SOLID_COLLIDERS) {
-    const result = resolveSphereAabb(body.position, PLAYER_RADIUS, solid);
-    if (!result.hit) continue;
-
-    body.position = result.position;
-    collided = true;
-  }
-
-  return collided;
 }
 
 export function pointInsideAabb(point: Vec3, box: Aabb, padding = 0): boolean {

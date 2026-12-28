@@ -1,7 +1,11 @@
 package rooms
 
 import (
+	"context"
+	"crypto/rand"
 	"encoding/json"
+	"fmt"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -9,406 +13,439 @@ import (
 	"classroom-arena/server/internal/config"
 	"classroom-arena/server/internal/observability"
 	"classroom-arena/server/internal/protocol"
-	"classroom-arena/server/internal/transport"
+	"classroom-arena/server/internal/sim"
 )
 
-type Context struct {
-	Room   *Room
-	Player *Player
-}
-
 type Manager struct {
-	mu            sync.Mutex
-	Rooms         map[string]*Room
-	memberships   map[string]string
-	tokens        map[string]string
-	clientPlayers map[*transport.Client]string
-	data          *config.GameData
-	tickRate      int
-	tickCount     int64
-	bulletPool    *BulletPool
+	mu       sync.Mutex
+	data     config.GameData
+	index    *sim.SpatialIndex
+	prng     *sim.PRNG
+	rooms    map[string]*Room
+	sessions map[string]*Session
+	tokens   map[string]string
 }
 
-func NewManager(data *config.GameData) *Manager {
-	return NewManagerWithTickRate(data, data.TickRate)
-}
-
-func NewManagerWithTickRate(data *config.GameData, tickRate int) *Manager {
-	if tickRate <= 0 {
-		tickRate = data.TickRate
+func NewManager(data config.GameData) *Manager {
+	colliders := make([]sim.Aabb, 0, len(data.SolidColliders))
+	for _, box := range data.SolidColliders {
+		colliders = append(colliders, box)
 	}
 	return &Manager{
-		Rooms:         make(map[string]*Room),
-		memberships:   make(map[string]string),
-		tokens:        make(map[string]string),
-		clientPlayers: make(map[*transport.Client]string),
-		data:          data,
-		tickRate:      tickRate,
-		bulletPool:    NewBulletPool(),
+		data:     data,
+		index:    sim.NewSpatialIndex(colliders),
+		prng:     sim.NewPRNG(uint64(time.Now().UnixNano())),
+		rooms:    make(map[string]*Room),
+		sessions: make(map[string]*Session),
+		tokens:   make(map[string]string),
 	}
 }
 
-func (m *Manager) CreateRoom(client *transport.Client, name, roomName, planeID string) Result {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-
-	m.detachClientLocked(client)
-	prng, seed := newRoomPRNG()
-	room := &Room{
-		Code:        generateRoomCode(m.Rooms),
-		Name:        roomName,
-		State:       "lobby",
-		NextEventID: 1,
-		prng:        prng,
-		seed:        seed,
+func (m *Manager) randomID(length int) string {
+	const alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
+	var builder strings.Builder
+	for i := 0; i < length; i++ {
+		var buf [1]byte
+		_, _ = rand.Read(buf[:])
+		builder.WriteByte(alphabet[int(buf[0])%len(alphabet)])
 	}
-	player := newPlayer(client, strings.TrimSpace(name), planeID, 0, m.data)
-	room.Players = append(room.Players, player)
-	m.Rooms[room.Code] = room
-	m.registerLocked(player, room.Code)
-	m.startActorLocked(room)
-	return Result{Room: room, Player: player}
+	return builder.String()
 }
 
-func (m *Manager) JoinRoom(client *transport.Client, name, code, planeID string) Result {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-
-	room := m.Rooms[strings.ToUpper(code)]
-	if room == nil {
-		return Result{Message: "房间不存在"}
-	}
-	if room.State != "lobby" {
-		return Result{Message: "对局已经开始"}
-	}
-	if len(room.Players) >= m.data.MaxPlayers {
-		return Result{Message: "房间已满"}
-	}
-
-	m.detachClientLocked(client)
-	player := newPlayer(client, strings.TrimSpace(name), planeID, len(room.Players), m.data)
-	room.Players = append(room.Players, player)
-	m.registerLocked(player, room.Code)
-	return Result{Room: room, Player: player}
-}
-
-func (m *Manager) Reconnect(token string, client *transport.Client) Result {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-
-	playerID := m.tokens[token]
-	if playerID == "" {
-		return Result{Message: "重连失败，请重新加入房间"}
-	}
-	room := m.Rooms[m.memberships[playerID]]
-	if room == nil {
-		return Result{Message: "重连失败，请重新加入房间"}
-	}
-	player := room.playerByID(playerID)
-	if player == nil {
-		return Result{Message: "重连失败，请重新加入房间"}
-	}
-
-	player.Client = client
-	player.Connected = true
-	player.DisconnectedAt = 0
-	m.clientPlayers[client] = playerID
-	return Result{Room: room, Player: player}
-}
-
-func (m *Manager) Context(client *transport.Client) Context {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	return m.contextLocked(client)
-}
-
-func (m *Manager) contextLocked(client *transport.Client) Context {
-	playerID := m.clientPlayers[client]
-	if playerID == "" {
-		return Context{}
-	}
-	room := m.Rooms[m.memberships[playerID]]
-	if room == nil {
-		return Context{}
-	}
-	player := room.playerByID(playerID)
-	if player == nil {
-		return Context{}
-	}
-	return Context{Room: room, Player: player}
-}
-
-func (m *Manager) SetPlane(playerID, planeID string) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	context := m.contextForPlayerLocked(playerID)
-	if context.Room == nil || context.Room.State != "lobby" {
+func (m *Manager) send(session *Session, message any) {
+	if session == nil || session.Client == nil || !session.Connected {
 		return
 	}
-	context.Player.PlaneID = planeID
-}
-
-func (m *Manager) SetReady(playerID string, ready bool) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	context := m.contextForPlayerLocked(playerID)
-	if context.Room == nil {
+	payload, err := protocol.Encode(message)
+	if err != nil {
 		return
 	}
-	room, player := context.Room, context.Player
-	player.Ready = ready
-
-	connected := 0
-	allReady := true
-	for _, entry := range room.Players {
-		if !entry.Connected {
-			continue
-		}
-		connected++
-		if !entry.Ready {
-			allReady = false
-		}
-	}
-	allReady = allReady && connected >= 2
-	now := time.Now().UnixMilli()
-
-	if room.State == "ended" {
-		if allReady {
-			room.State = "lobby"
-			start := now + 1500
-			room.StartsAt = &start
-			room.EndsAt = nil
-			room.ResultSent = false
-		}
-		return
-	}
-	if room.State == "lobby" {
-		if allReady {
-			start := now + 3000
-			room.StartsAt = &start
-		} else {
-			room.StartsAt = nil
-		}
+	if err := session.Client.Send(payload); err != nil {
+		observability.DroppedSends.Add(1)
 	}
 }
 
-func (m *Manager) ApplyInput(client *transport.Client, command protocol.InputCommand) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	context := m.contextLocked(client)
-	if context.Room == nil || !context.Player.Connected || command.Seq <= context.Player.LastSeq {
+func (m *Manager) sendRoom(room *Room, message any) {
+	payload, err := protocol.Encode(message)
+	if err != nil {
 		return
 	}
-	context.Player.LastSeq = command.Seq
-	context.Player.LastInputAt = time.Now().UnixMilli()
-	context.Player.Input = command
-}
-
-func (m *Manager) MarkDisconnected(client *transport.Client) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	playerID := m.clientPlayers[client]
-	if playerID == "" {
-		return
-	}
-	delete(m.clientPlayers, client)
-	room := m.Rooms[m.memberships[playerID]]
-	if room == nil {
-		return
-	}
-	player := room.playerByID(playerID)
-	if player == nil {
-		return
-	}
-	player.Connected = false
-	player.Client = nil
-	player.DisconnectedAt = time.Now().UnixMilli()
-	player.Input.Fire = false
-}
-
-func (m *Manager) PruneDisconnected(now int64) bool {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	changed := false
-	grace := int64(m.data.DisconnectGraceSeconds * 1000)
-	for _, room := range m.Rooms {
-		for _, player := range append([]*Player(nil), room.Players...) {
-			if !player.Connected && now-player.DisconnectedAt > grace {
-				m.leavePlayerLocked(player.ID)
-				changed = true
+	for _, session := range room.Players {
+		if session.Connected && session.Client != nil {
+			if err := session.Client.Send(payload); err != nil {
+				observability.DroppedSends.Add(1)
 			}
 		}
 	}
-	return changed
 }
 
-func (m *Manager) LeavePlayer(playerID string) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	m.leavePlayerLocked(playerID)
-}
-
-func (m *Manager) leavePlayerLocked(playerID string) {
-	room := m.Rooms[m.memberships[playerID]]
-	if room == nil {
-		return
-	}
-	index := room.indexOf(playerID)
-	if index < 0 {
-		return
-	}
-	player := room.Players[index]
-	room.Players = append(room.Players[:index], room.Players[index+1:]...)
-	delete(m.memberships, playerID)
-	delete(m.tokens, player.Token)
-	if player.Client != nil {
-		delete(m.clientPlayers, player.Client)
-	}
-	if len(room.Players) == 0 {
-		m.stopActorLocked(room)
-		delete(m.Rooms, room.Code)
-	}
-}
-
-func (m *Manager) Summarize() []protocol.RoomSummary {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	result := make([]protocol.RoomSummary, 0, len(m.Rooms))
-	for _, room := range m.Rooms {
-		if room.State != "lobby" {
-			continue
-		}
-		result = append(result, protocol.RoomSummary{
-			Code:        room.Code,
-			Name:        room.Name,
-			State:       room.State,
-			PlayerCount: len(room.Players),
-		})
-	}
-	return result
-}
-
-func (m *Manager) AllClients() []*transport.Client {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	clients := make([]*transport.Client, 0, len(m.clientPlayers))
-	for client := range m.clientPlayers {
-		clients = append(clients, client)
-	}
-	return clients
-}
-
-func (m *Manager) SendWelcome(client *transport.Client, result Result, now int64) {
-	client.Enqueue(protocol.Welcome{
-		Type:       "welcome",
-		PlayerID:   result.Player.ID,
-		Token:      result.Player.Token,
-		ServerTime: now,
+func (m *Manager) broadcastRoomState(room *Room) {
+	m.sendRoom(room, protocol.RoomState{
+		Type: "room_state",
+		Room: room.publicInfo(nowMillis()),
 	})
 }
 
-func (m *Manager) SendError(client *transport.Client, message string) {
-	client.Enqueue(protocol.ErrorMessage{Type: "error", Message: message})
-}
-
-func (m *Manager) BroadcastRoomList() {
-	message := protocol.RoomList{Type: "room_list", Rooms: m.Summarize()}
-	for _, client := range m.AllClients() {
-		client.Enqueue(message)
-	}
-}
-
-func (m *Manager) BroadcastRoomState(room *Room) {
-	m.mu.Lock()
-	message := protocol.RoomState{Type: "room_state", Room: publicRoom(room)}
-	m.mu.Unlock()
-	m.broadcast(room, message)
-}
-
-func (m *Manager) BroadcastEvents(room *Room, events []protocol.GameEvent) {
-	if len(events) == 0 {
-		return
-	}
-	m.broadcast(room, protocol.GameEvents{Type: "game_events", Events: events})
-}
-
-func (m *Manager) BroadcastSnapshot(room *Room, snapshot protocol.Snapshot, delta protocol.SnapshotDelta) {
-	clients := m.roomClients(room)
-	if len(clients) == 0 {
-		return
-	}
-	fullPayload, err := json.Marshal(snapshot)
-	if err != nil {
-		return
-	}
-	deltaPayload, err := protocol.MarshalEnvelope(delta, uint32(delta.Tick), 0)
-	if err != nil {
-		return
-	}
-	for _, client := range clients {
-		if client.Version() >= 2 {
-			client.EnqueuePayload(deltaPayload, true)
-			observability.Default.Snapshot(len(deltaPayload))
-		} else {
-			client.EnqueuePayload(fullPayload, false)
-			observability.Default.Snapshot(len(fullPayload))
-		}
-	}
-}
-
-func (m *Manager) BroadcastResult(room *Room) {
-	m.mu.Lock()
-	message := protocol.Result{
-		Type:            "result",
-		Standings:       standings(room),
-		DurationSeconds: m.data.MatchSeconds,
-	}
-	m.mu.Unlock()
-	m.broadcast(room, message)
-}
-
-func (m *Manager) SendMatchStart(room *Room, startsAt, endsAt int64) {
-	m.broadcast(room, protocol.MatchStart{Type: "match_start", StartsAt: startsAt, EndsAt: endsAt})
-}
-
-func (m *Manager) roomClients(room *Room) []*transport.Client {
+func (m *Manager) Welcome(client Client) *Session {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	clients := make([]*transport.Client, 0, len(room.Players))
-	for _, player := range room.Players {
-		if player.Connected && player.Client != nil {
-			clients = append(clients, player.Client)
+	id := m.randomID(12)
+	token := m.randomID(24)
+	session := &Session{
+		ID: id, Token: token, Name: "玩家", PlaneID: m.data.Planes[0].ID,
+		Client: client, Connected: true,
+	}
+	m.sessions[id] = session
+	m.tokens[token] = id
+	m.send(session, protocol.Welcome{
+		Type: "welcome", PlayerID: id, Token: token,
+		ServerTime: nowMillis(), TickRate: m.data.TickRate,
+	})
+	observability.Connections.Add(1)
+	return session
+}
+
+func (m *Manager) Reconnect(client Client, token string) (*Session, bool) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	id, ok := m.tokens[token]
+	if !ok {
+		return nil, false
+	}
+	session := m.sessions[id]
+	if session == nil {
+		return nil, false
+	}
+	if session.Client != nil {
+		session.Client.Close()
+	}
+	session.Client = client
+	session.Connected = true
+	m.send(session, protocol.Welcome{
+		Type: "welcome", PlayerID: session.ID, Token: session.Token,
+		ServerTime: nowMillis(), TickRate: m.data.TickRate,
+	})
+	if room := m.rooms[session.RoomCode]; room != nil {
+		m.broadcastRoomState(room)
+	}
+	return session, true
+}
+
+func (m *Manager) SetName(session *Session, name string) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	name = strings.TrimSpace(name)
+	if len([]rune(name)) > 16 {
+		name = string([]rune(name)[:16])
+	}
+	if name != "" {
+		session.Name = name
+	}
+	if room := m.rooms[session.RoomCode]; room != nil {
+		m.broadcastRoomState(room)
+	}
+}
+
+func (m *Manager) CreateRoom(session *Session, roomName string) (string, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if session.RoomCode != "" {
+		if room := m.rooms[session.RoomCode]; room != nil {
+			m.leaveRoomLocked(session, room)
 		}
 	}
-	return clients
-}
-
-func (m *Manager) broadcast(room *Room, message any) {
-	for _, client := range m.roomClients(room) {
-		client.Enqueue(message)
+	code := m.randomID(m.data.RoomCodeLength)
+	for m.rooms[code] != nil {
+		code = m.randomID(m.data.RoomCodeLength)
 	}
+	roomName = strings.TrimSpace(roomName)
+	if roomName == "" {
+		roomName = "燕京小学空战"
+	}
+	if len([]rune(roomName)) > 24 {
+		roomName = string([]rune(roomName)[:24])
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	room := &Room{
+		Code: code, Name: roomName, State: "lobby",
+		Players: map[string]*Session{session.ID: session},
+		cancel:  cancel,
+	}
+	m.rooms[code] = room
+	session.RoomCode = code
+	session.Ready = false
+	m.resetPlayerLocked(session, room, 0)
+	m.broadcastRoomState(room)
+	m.sendRoomListLocked()
+	go m.runActor(ctx, room)
+	observability.RoomsCreated.Add(1)
+	return code, nil
 }
 
-func (m *Manager) contextForPlayerLocked(playerID string) Context {
-	room := m.Rooms[m.memberships[playerID]]
+func (m *Manager) JoinRoom(session *Session, code string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	code = strings.ToUpper(strings.TrimSpace(code))
+	room := m.rooms[code]
 	if room == nil {
-		return Context{}
+		return fmt.Errorf("房间不存在")
 	}
-	player := room.playerByID(playerID)
-	if player == nil {
-		return Context{}
+	if len(room.Players) >= m.data.MaxPlayers {
+		return fmt.Errorf("房间已满")
 	}
-	return Context{Room: room, Player: player}
+	if session.RoomCode == code {
+		return nil
+	}
+	if session.RoomCode != "" {
+		if old := m.rooms[session.RoomCode]; old != nil {
+			m.leaveRoomLocked(session, old)
+		}
+	}
+	room.Players[session.ID] = session
+	session.RoomCode = code
+	session.Ready = false
+	m.resetPlayerLocked(session, room, 0)
+	m.broadcastRoomState(room)
+	m.sendRoomListLocked()
+	return nil
 }
 
-func (m *Manager) registerLocked(player *Player, roomCode string) {
-	m.memberships[player.ID] = roomCode
-	m.tokens[player.Token] = player.ID
-	m.clientPlayers[player.Client] = player.ID
+func (m *Manager) SetPlane(session *Session, planeID string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	valid := false
+	for _, plane := range m.data.Planes {
+		if plane.ID == planeID {
+			valid = true
+			break
+		}
+	}
+	if !valid {
+		return fmt.Errorf("未知机型")
+	}
+	session.PlaneID = planeID
+	if room := m.rooms[session.RoomCode]; room != nil {
+		m.broadcastRoomState(room)
+	}
+	return nil
 }
 
-func (m *Manager) detachClientLocked(client *transport.Client) {
-	if playerID := m.clientPlayers[client]; playerID != "" {
-		m.leavePlayerLocked(playerID)
+func (m *Manager) SetReady(session *Session, ready bool) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	room := m.rooms[session.RoomCode]
+	if room == nil {
+		return
 	}
+	session.Ready = ready
+	connected := 0
+	allReady := true
+	for _, player := range room.Players {
+		if !player.Connected {
+			continue
+		}
+		connected++
+		if !player.Ready {
+			allReady = false
+		}
+	}
+	if room.State == "lobby" && connected >= 2 && allReady {
+		now := nowMillis()
+		room.State = "countdown"
+		room.StartsAt = now + 3000
+		room.EndsAt = room.StartsAt + int64(m.data.MatchSeconds)*1000
+		m.sendRoom(room, protocol.MatchStart{Type: "match_start", StartsAt: room.StartsAt, EndsAt: room.EndsAt})
+	}
+	m.broadcastRoomState(room)
+}
+
+func (m *Manager) SetInput(session *Session, input protocol.InputCommand) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if input.Seq <= session.LastInputSeq {
+		return
+	}
+	session.LastInputSeq = input.Seq
+	session.Input = protocol.InputCommand{
+		Throttle: protocol.Clamp(input.Throttle, -1, 1),
+		Pitch:    protocol.Clamp(input.Pitch, -1, 1),
+		Yaw:      protocol.Clamp(input.Yaw, -1, 1),
+		Roll:     protocol.Clamp(input.Roll, -1, 1),
+		Fire:     input.Fire,
+	}
+}
+
+func (m *Manager) ListRooms() []protocol.Room {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	rooms := make([]protocol.Room, 0, len(m.rooms))
+	for _, room := range m.rooms {
+		connected := 0
+		for _, session := range room.Players {
+			if session.Connected {
+				connected++
+			}
+		}
+		rooms = append(rooms, protocol.Room{
+			Code: room.Code, Name: room.Name, State: room.State, PlayerCount: connected,
+		})
+	}
+	sort.Slice(rooms, func(i, j int) bool { return rooms[i].Code < rooms[j].Code })
+	return rooms
+}
+
+func (m *Manager) sendRoomListLocked() {
+	rooms := make([]protocol.Room, 0, len(m.rooms))
+	for _, room := range m.rooms {
+		connected := 0
+		for _, session := range room.Players {
+			if session.Connected {
+				connected++
+			}
+		}
+		rooms = append(rooms, protocol.Room{
+			Code: room.Code, Name: room.Name, State: room.State, PlayerCount: connected,
+		})
+	}
+	sort.Slice(rooms, func(i, j int) bool { return rooms[i].Code < rooms[j].Code })
+	payload, err := protocol.Encode(protocol.RoomList{Type: "room_list", Rooms: rooms})
+	if err != nil {
+		return
+	}
+	for _, session := range m.sessions {
+		if session.Connected && session.RoomCode == "" && session.Client != nil {
+			_ = session.Client.Send(payload)
+		}
+	}
+}
+
+func (m *Manager) Leave(session *Session) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	room := m.rooms[session.RoomCode]
+	if room != nil {
+		m.leaveRoomLocked(session, room)
+	}
+}
+
+func (m *Manager) leaveRoomLocked(session *Session, room *Room) {
+	if room.Players[session.ID] == nil {
+		return
+	}
+	delete(room.Players, session.ID)
+	session.RoomCode = ""
+	session.Ready = false
+	if len(room.Players) == 0 {
+		delete(m.rooms, room.Code)
+		if room.cancel != nil {
+			room.cancel()
+		}
+		observability.RoomsClosed.Add(1)
+	} else {
+		m.broadcastRoomState(room)
+	}
+	m.sendRoomListLocked()
+}
+
+func (m *Manager) DropClient(client Client) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	var found *Session
+	for _, session := range m.sessions {
+		if session.Client == client {
+			found = session
+			break
+		}
+	}
+	if found == nil {
+		return
+	}
+	found.Connected = false
+	found.DisconnectedAt = nowMillis()
+	if room := m.rooms[found.RoomCode]; room != nil {
+		m.broadcastRoomState(room)
+	}
+	observability.Disconnects.Add(1)
+	go m.pruneDisconnected(found)
+}
+
+func (m *Manager) pruneDisconnected(session *Session) {
+	grace := int64(m.data.DisconnectGraceSeconds * 1000)
+	for {
+		time.Sleep(500 * time.Millisecond)
+		m.mu.Lock()
+		if session.Connected {
+			m.mu.Unlock()
+			return
+		}
+		if nowMillis()-session.DisconnectedAt < grace {
+			m.mu.Unlock()
+			continue
+		}
+		delete(m.sessions, session.ID)
+		delete(m.tokens, session.Token)
+		if room := m.rooms[session.RoomCode]; room != nil {
+			m.leaveRoomLocked(session, room)
+		}
+		m.mu.Unlock()
+		return
+	}
+}
+
+func (m *Manager) resetPlayerLocked(session *Session, room *Room, now int64) {
+	index := 0
+	for id := range room.Players {
+		if id == session.ID {
+			break
+		}
+		index++
+	}
+	if index >= len(m.data.SpawnPoints) {
+		index = index % len(m.data.SpawnPoints)
+	}
+	spawn := m.data.SpawnPoints[index]
+	rotation := m.data.SpawnRotation
+	if index < len(m.data.SpawnRotations) {
+		rotation = m.data.SpawnRotations[index]
+	}
+	session.Body = sim.FlightBody{
+		Position: spawn,
+		Rotation: rotation,
+		Parked:   true,
+	}
+	session.HP = m.data.PlaneByID(session.PlaneID).HP
+	session.Alive = true
+	session.InvulnerableUntil = now + int64(m.data.SpawnInvulnerableSeconds*1000)
+	session.RespawnAt = 0
+	session.Input = protocol.InputCommand{}
+	session.LastFireAt = 0
+	session.LastCollisionAt = 0
+}
+
+func (m *Manager) Ping(client Client, at int64) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for _, session := range m.sessions {
+		if session.Client == client {
+			m.send(session, protocol.Pong{Type: "pong", At: at, ServerTime: nowMillis()})
+			return
+		}
+	}
+}
+
+func (m *Manager) SendRoomList(client Client) {
+	rooms := m.ListRooms()
+	payload, err := protocol.Encode(protocol.RoomList{Type: "room_list", Rooms: rooms})
+	if err != nil {
+		return
+	}
+	_ = client.Send(payload)
+}
+
+func (m *Manager) SendError(client Client, message string) {
+	payload, err := json.Marshal(protocol.ErrorMessage{Type: "error", Message: message})
+	if err != nil {
+		return
+	}
+	_ = client.Send(payload)
 }

@@ -1,6 +1,6 @@
 import type { Vec3 } from './constants';
 
-export type RoomStateName = 'lobby' | 'playing' | 'ended';
+export type RoomStateName = 'lobby' | 'countdown' | 'playing' | 'finished';
 
 export interface InputCommand {
   type: 'input';
@@ -105,10 +105,12 @@ export interface SnapshotDelta {
 }
 
 export type ClientMessage =
-  | { type: 'hello'; versions: number[] }
-  | { type: 'create_room'; name: string; roomName: string; planeId: string }
-  | { type: 'join_room'; name: string; code: string; planeId: string }
+  | { type: 'hello'; versions: number[]; name?: string }
+  | { type: 'create_room'; name: string; roomName: string }
+  | { type: 'join_room'; name: string; code: string }
   | { type: 'reconnect'; token: string }
+  | { type: 'set_name'; name: string }
+  | { type: 'list_rooms' }
   | { type: 'set_plane'; planeId: string }
   | { type: 'set_ready'; ready: boolean }
   | { type: 'leave_room' }
@@ -117,7 +119,7 @@ export type ClientMessage =
 
 export type ServerMessage =
   | { type: 'hello_ack'; version: number; tickRate: number; serverTime: number }
-  | { type: 'welcome'; playerId: string; token: string; serverTime: number }
+  | { type: 'welcome'; playerId: string; token: string; serverTime: number; tickRate: number }
   | { type: 'room_list'; rooms: RoomSummary[] }
   | { type: 'room_state'; room: RoomInfo }
   | { type: 'match_start'; startsAt: number; endsAt: number }

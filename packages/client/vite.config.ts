@@ -1,30 +1,22 @@
-import { defineConfig, type ServerOptions } from 'vite';
-import path from 'node:path';
-
-const server = {
-  host: '0.0.0.0',
-  allowedHosts: true,
-  port: 5173
-} as unknown as ServerOptions;
+import { resolve } from 'node:path';
+import { defineConfig } from 'vite';
 
 export default defineConfig({
+  root: __dirname,
+  publicDir: resolve(__dirname, 'public'),
   resolve: {
     alias: {
-      '@classroom-arena/shared': path.resolve(__dirname, '../shared/src/index.ts')
+      '@classroom-arena/shared': resolve(__dirname, '../shared/src/index.ts')
     }
   },
-  server,
+  assetsInclude: ['**/*.glb'],
+  server: {
+    host: '0.0.0.0',
+    port: 5173
+  },
   build: {
-    outDir: 'dist',
+    outDir: resolve(__dirname, 'dist'),
     emptyOutDir: true,
-    rollupOptions: {
-      output: {
-        manualChunks(id) {
-          if (id.includes('node_modules/three')) return 'three';
-          if (id.includes('node_modules/react')) return 'react';
-          return undefined;
-        }
-      }
-    }
+    target: 'es2022'
   }
 });

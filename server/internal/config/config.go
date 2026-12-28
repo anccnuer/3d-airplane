@@ -1,66 +1,113 @@
 package config
 
 import (
-	"log/slog"
-	"os"
-	"strconv"
-	"strings"
+	_ "embed"
+	"encoding/json"
+	"sync"
 )
 
-type Config struct {
-	Port              string
-	TickRate          int
-	LogLevel          slog.Level
-	ProtocolV2Enabled bool
-	Data              *GameData
+//go:embed game_data.json
+var gameDataJSON []byte
+
+type Vec3 = [3]float64
+type Aabb struct {
+	Min Vec3 `json:"min"`
+	Max Vec3 `json:"max"`
 }
 
-func Load(data *GameData) Config {
-	return Config{
-		Port:              envString("PORT", "60000"),
-		TickRate:          envInt("TICK_RATE", data.TickRate),
-		LogLevel:          parseLevel(envString("LOG_LEVEL", "info")),
-		ProtocolV2Enabled: envBool("PROTOCOL_V2_ENABLED", true),
-		Data:              data,
-	}
+type World struct {
+	Width         float64 `json:"width"`
+	Depth         float64 `json:"depth"`
+	Height        float64 `json:"height"`
+	WallThickness float64 `json:"wallThickness"`
 }
 
-func envBool(key string, fallback bool) bool {
-	value := os.Getenv(key)
-	if value == "" {
-		return fallback
-	}
-	return value == "1" || strings.EqualFold(value, "true")
+type Campus struct {
+	Width  float64 `json:"width"`
+	Depth  float64 `json:"depth"`
+	Height float64 `json:"height"`
 }
 
-func envString(key, fallback string) string {
-	if value := os.Getenv(key); value != "" {
-		return value
-	}
-	return fallback
+type WindowOpening struct {
+	Side   string  `json:"side"`
+	X      float64 `json:"x"`
+	Z      float64 `json:"z"`
+	Y      float64 `json:"y"`
+	Width  float64 `json:"width"`
+	Height float64 `json:"height"`
+	XMin   float64 `json:"xMin"`
+	XMax   float64 `json:"xMax"`
+	ZMin   float64 `json:"zMin"`
+	ZMax   float64 `json:"zMax"`
+	YMin   float64 `json:"yMin"`
+	YMax   float64 `json:"yMax"`
 }
 
-func envInt(key string, fallback int) int {
-	value := os.Getenv(key)
-	if value == "" {
-		return fallback
-	}
-	parsed, err := strconv.Atoi(value)
-	if err != nil || parsed <= 0 {
-		return fallback
-	}
-	return parsed
+type PlaneConfig struct {
+	ID           string  `json:"id"`
+	Name         string  `json:"name"`
+	Role         string  `json:"role"`
+	Description  string  `json:"description"`
+	Color        string  `json:"color"`
+	Model        string  `json:"model"`
+	MinSpeed     float64 `json:"minSpeed"`
+	MaxSpeed     float64 `json:"maxSpeed"`
+	Acceleration float64 `json:"acceleration"`
+	TurnRate     float64 `json:"turnRate"`
+	PitchRate    float64 `json:"pitchRate"`
+	HP           float64 `json:"hp"`
+	Damage       float64 `json:"damage"`
+	FireRate     float64 `json:"fireRate"`
+	BulletSpeed  float64 `json:"bulletSpeed"`
+	Wingspan     float64 `json:"wingspan"`
 }
 
-func parseLevel(value string) slog.Level {
-	switch value {
-	case "debug":
-		return slog.LevelDebug
-	case "warn":
-		return slog.LevelWarn
-	case "error":
-		return slog.LevelError
-	default:
-		return slog.LevelInfo
+type GameData struct {
+	TickRate                 int           `json:"tickRate"`
+	MatchSeconds             int           `json:"matchSeconds"`
+	RespawnSeconds           float64       `json:"respawnSeconds"`
+	SpawnInvulnerableSeconds float64       `json:"spawnInvulnerableSeconds"`
+	DisconnectGraceSeconds   float64       `json:"disconnectGraceSeconds"`
+	MaxPlayers               int           `json:"maxPlayers"`
+	RoomCodeLength           int           `json:"roomCodeLength"`
+	World                    World         `json:"world"`
+	Campus                   Campus        `json:"campus"`
+	MinFlightHeight          float64       `json:"minFlightHeight"`
+	PlayerRadius             float64       `json:"playerRadius"`
+	BulletRadius             float64       `json:"bulletRadius"`
+	CollisionDamage          float64       `json:"collisionDamage"`
+	CollisionCooldownMs      int64         `json:"collisionCooldownMs"`
+	SpawnRotation            Vec3          `json:"spawnRotation"`
+	SpawnRotations           []Vec3        `json:"spawnRotations"`
+	WindowOpening            WindowOpening `json:"windowOpening"`
+	SpawnPoints              []Vec3        `json:"spawnPoints"`
+	DeskColliders            []Aabb        `json:"deskColliders"`
+	SolidColliders           []Aabb        `json:"solidColliders"`
+	Planes                   []PlaneConfig `json:"planes"`
+	PlayerColors             []string      `json:"playerColors"`
+}
+
+var (
+	once sync.Once
+	data GameData
+	err  error
+)
+
+func Load() (GameData, error) {
+	once.Do(func() {
+		err = json.Unmarshal(gameDataJSON, &data)
+	})
+	return data, err
+}
+
+func (g GameData) PlaneByID(id string) PlaneConfig {
+	for _, plane := range g.Planes {
+		if plane.ID == id {
+			return plane
+		}
 	}
+	if len(g.Planes) > 0 {
+		return g.Planes[0]
+	}
+	return PlaneConfig{ID: "sparrow", HP: 80, Damage: 9, FireRate: 7, BulletSpeed: 38, MinSpeed: 5, MaxSpeed: 17}
 }

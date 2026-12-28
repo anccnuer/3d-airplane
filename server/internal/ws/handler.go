@@ -1,163 +1,178 @@
 package ws
 
 import (
-	"log/slog"
 	"net/http"
+	"sync"
 	"time"
 
-	"classroom-arena/server/internal/config"
+	"github.com/gorilla/websocket"
+
 	"classroom-arena/server/internal/protocol"
 	"classroom-arena/server/internal/rooms"
-	"classroom-arena/server/internal/transport"
-	"github.com/gorilla/websocket"
 )
 
-type Handler struct {
-	Manager           *rooms.Manager
-	Data              *config.GameData
-	Logger            *slog.Logger
-	ProtocolV2Enabled bool
-	Upgrader          websocket.Upgrader
+type Conn struct {
+	socket *websocket.Conn
+	send   chan []byte
+	once   sync.Once
 }
 
-func NewHandler(manager *rooms.Manager, data *config.GameData, logger *slog.Logger, protocolV2Enabled bool) *Handler {
-	return &Handler{
-		Manager:           manager,
-		Data:              data,
-		Logger:            logger,
-		ProtocolV2Enabled: protocolV2Enabled,
-		Upgrader: websocket.Upgrader{
-			ReadBufferSize:  1024,
-			WriteBufferSize: 1024,
-			CheckOrigin:     func(_ *http.Request) bool { return true },
-		},
+func (c *Conn) ID() string {
+	return c.socket.RemoteAddr().String()
+}
+
+func (c *Conn) Send(payload []byte) error {
+	select {
+	case c.send <- payload:
+		return nil
+	default:
+		return websocket.ErrCloseSent
 	}
 }
 
-func (h *Handler) ServeHTTP(writer http.ResponseWriter, request *http.Request) {
-	connection, err := h.Upgrader.Upgrade(writer, request, nil)
-	if err != nil {
-		h.Logger.Warn("websocket upgrade failed", "error", err)
-		return
-	}
-	connection.SetReadLimit(16 * 1024)
-	client := transport.NewClient(connection)
-	defer client.Close()
+func (c *Conn) Close() {
+	c.once.Do(func() { close(c.send) })
+}
 
-	client.Enqueue(protocol.RoomList{Type: "room_list", Rooms: h.Manager.Summarize()})
-
-	rateStart := time.Now().UnixMilli()
-	messageCount := 0
-	byteCount := 0
-	const (
-		maxMessagesPerSecond = 120
-		maxBytesPerSecond    = 128 * 1024
-	)
+func (c *Conn) writePump() {
+	ticker := time.NewTicker(20 * time.Second)
+	defer ticker.Stop()
 	for {
-		_, raw, err := connection.ReadMessage()
-		if err != nil {
-			break
-		}
-
-		now := time.Now().UnixMilli()
-		if now-rateStart > 1000 {
-			rateStart = now
-			messageCount = 0
-			byteCount = 0
-		}
-		messageCount++
-		byteCount += len(raw)
-		if messageCount > maxMessagesPerSecond || byteCount > maxBytesPerSecond {
-			h.Logger.Warn("client message rate limit exceeded", "messages", messageCount, "bytes", byteCount)
-			continue
-		}
-
-		func() {
-			defer func() {
-				if recovered := recover(); recovered != nil {
-					h.Logger.Error("recovered from client message panic", "error", recovered)
-				}
-			}()
-			message, frame, err := protocol.DecodeFrame(raw, h.Data)
-			if err != nil {
-				h.Logger.Warn("rejected client message", "error", err)
+		select {
+		case payload, ok := <-c.send:
+			if !ok {
+				_ = c.socket.WriteMessage(websocket.CloseMessage, []byte{})
 				return
 			}
-			client.SetAck(frame.Tick)
-			h.handleMessage(client, message, frame)
-		}()
+			_ = c.socket.SetWriteDeadline(time.Now().Add(5 * time.Second))
+			if err := c.socket.WriteMessage(websocket.TextMessage, payload); err != nil {
+				return
+			}
+		case <-ticker.C:
+			_ = c.socket.SetWriteDeadline(time.Now().Add(5 * time.Second))
+			if err := c.socket.WriteMessage(websocket.PingMessage, nil); err != nil {
+				return
+			}
+		}
 	}
-
-	context := h.Manager.Context(client)
-	h.Manager.MarkDisconnected(client)
-	if context.Room != nil {
-		h.Manager.BroadcastRoomState(context.Room)
-	}
-	h.Manager.BroadcastRoomList()
 }
 
-func (h *Handler) handleMessage(client *transport.Client, message any, frame protocol.FrameInfo) {
-	now := time.Now().UnixMilli()
-	switch value := message.(type) {
-	case protocol.Hello:
-		if h.ProtocolV2Enabled {
-			client.SetVersion(2)
-			client.Enqueue(protocol.HelloAck{Type: "hello_ack", Version: 2, TickRate: h.Data.TickRate, ServerTime: now})
-		} else {
-			client.SetVersion(1)
-			client.Enqueue(protocol.HelloAck{Type: "hello_ack", Version: 1, TickRate: h.Data.TickRate, ServerTime: now})
-		}
-	case protocol.CreateRoom:
-		result := h.Manager.CreateRoom(client, value.Name, value.RoomName, value.PlaneID)
-		if !result.OK() {
-			h.Manager.SendError(client, result.Message)
+var upgrader = websocket.Upgrader{
+	ReadBufferSize:  4096,
+	WriteBufferSize: 8192,
+	CheckOrigin:     func(r *http.Request) bool { return true },
+}
+
+func Handler(manager *rooms.Manager) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		socket, err := upgrader.Upgrade(w, r, nil)
+		if err != nil {
 			return
 		}
-		h.Manager.SendWelcome(client, result, now)
-		h.Manager.BroadcastRoomList()
-		h.Manager.BroadcastRoomState(result.Room)
-	case protocol.JoinRoom:
-		result := h.Manager.JoinRoom(client, value.Name, value.Code, value.PlaneID)
-		if !result.OK() {
-			h.Manager.SendError(client, result.Message)
-			return
+		conn := &Conn{socket: socket, send: make(chan []byte, 128)}
+		go conn.writePump()
+		defer func() {
+			manager.DropClient(conn)
+			conn.Close()
+			_ = socket.Close()
+		}()
+
+		socket.SetReadLimit(protocol.MaxMessageBytes)
+		_ = socket.SetReadDeadline(time.Now().Add(60 * time.Second))
+		socket.SetPongHandler(func(string) error {
+			_ = socket.SetReadDeadline(time.Now().Add(60 * time.Second))
+			return nil
+		})
+
+		var session *rooms.Session
+		for {
+			_, data, err := socket.ReadMessage()
+			if err != nil {
+				return
+			}
+			message, err := protocol.Decode(data)
+			if err != nil {
+				manager.SendError(conn, "invalid message")
+				continue
+			}
+			kind, _ := message["type"].(string)
+			switch kind {
+			case "hello":
+				session = manager.Welcome(conn)
+				manager.SetName(session, asString(message["name"]))
+			case "reconnect":
+				attached, ok := manager.Reconnect(conn, asString(message["token"]))
+				if ok {
+					session = attached
+				} else {
+					manager.SendError(conn, "重连失败")
+				}
+			case "create_room":
+				if session != nil {
+					_, _ = manager.CreateRoom(session, asString(message["roomName"]))
+				}
+			case "join_room":
+				if session != nil {
+					if err := manager.JoinRoom(session, asString(message["code"])); err != nil {
+						manager.SendError(conn, err.Error())
+					}
+				}
+			case "list_rooms":
+				manager.SendRoomList(conn)
+			case "set_name":
+				if session != nil {
+					manager.SetName(session, asString(message["name"]))
+				}
+			case "set_plane":
+				if session != nil {
+					if err := manager.SetPlane(session, asString(message["planeId"])); err != nil {
+						manager.SendError(conn, err.Error())
+					}
+				}
+			case "set_ready":
+				if session != nil {
+					manager.SetReady(session, asBool(message["ready"]))
+				}
+			case "leave_room":
+				if session != nil {
+					manager.Leave(session)
+				}
+			case "input":
+				if session != nil {
+					input := protocol.InputCommand{
+						Type: kind, Seq: asInt64(message["seq"]), Tick: asInt64(message["tick"]),
+						Throttle: asFloat(message["throttle"]), Pitch: asFloat(message["pitch"]),
+						Yaw: asFloat(message["yaw"]), Roll: asFloat(message["roll"]),
+						Fire: asBool(message["fire"]),
+					}
+					if err := protocol.ValidateInput(input); err != nil {
+						continue
+					}
+					manager.SetInput(session, input)
+				}
+			case "ping":
+				manager.Ping(conn, asInt64(message["at"]))
+			}
 		}
-		h.Manager.SendWelcome(client, result, now)
-		h.Manager.BroadcastRoomList()
-		h.Manager.BroadcastRoomState(result.Room)
-	case protocol.Reconnect:
-		result := h.Manager.Reconnect(value.Token, client)
-		if !result.OK() {
-			h.Manager.SendError(client, "重连失败，请重新加入房间")
-			return
-		}
-		h.Manager.SendWelcome(client, result, now)
-		h.Manager.BroadcastRoomState(result.Room)
-	case protocol.Ping:
-		client.Enqueue(protocol.Pong{Type: "pong", At: value.At, ServerTime: now})
-	case protocol.SetPlane:
-		context := h.Manager.Context(client)
-		if context.Room == nil {
-			return
-		}
-		h.Manager.SetPlane(context.Player.ID, value.PlaneID)
-		h.Manager.BroadcastRoomState(context.Room)
-	case protocol.SetReady:
-		context := h.Manager.Context(client)
-		if context.Room == nil {
-			return
-		}
-		h.Manager.SetReady(context.Player.ID, value.Ready)
-		h.Manager.BroadcastRoomState(context.Room)
-	case protocol.LeaveRoom:
-		context := h.Manager.Context(client)
-		if context.Room == nil {
-			return
-		}
-		h.Manager.LeavePlayer(context.Player.ID)
-		h.Manager.BroadcastRoomList()
-		h.Manager.BroadcastRoomState(context.Room)
-	case protocol.InputCommand:
-		h.Manager.ApplyInput(client, value)
 	}
+}
+
+func asString(value any) string {
+	text, _ := value.(string)
+	return text
+}
+
+func asBool(value any) bool {
+	flag, _ := value.(bool)
+	return flag
+}
+
+func asFloat(value any) float64 {
+	number, _ := value.(float64)
+	return number
+}
+
+func asInt64(value any) int64 {
+	number, _ := value.(float64)
+	return int64(number)
 }

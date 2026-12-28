@@ -2,74 +2,261 @@ package rooms
 
 import (
 	"context"
-	"sync"
+	"math"
+	"sort"
 	"time"
 
 	"classroom-arena/server/internal/observability"
+	"classroom-arena/server/internal/protocol"
+	"classroom-arena/server/internal/sim"
 )
 
-type RoomActor struct {
-	manager *Manager
-	room    *Room
-	stop    chan struct{}
-	once    sync.Once
-}
+const bulletTTL = 2.2
 
-func (m *Manager) startActorLocked(room *Room) {
-	if room.actor != nil {
-		return
-	}
-	actor := &RoomActor{manager: m, room: room, stop: make(chan struct{})}
-	room.actor = actor
-	go actor.run()
-}
-
-func (m *Manager) stopActorLocked(room *Room) {
-	if room.actor == nil {
-		return
-	}
-	room.actor.once.Do(func() { close(room.actor.stop) })
-	room.actor = nil
-}
-
-func (a *RoomActor) run() {
-	interval := time.Second / time.Duration(a.manager.tickRate)
-	ticker := time.NewTicker(interval)
-	defer ticker.Stop()
-	for {
-		select {
-		case <-a.stop:
-			return
-		case now := <-ticker.C:
-			start := time.Now()
-			a.manager.tickRoom(a.room, now.UnixMilli())
-			if elapsed := time.Since(start); elapsed > 8*time.Millisecond {
-				observability.Default.SlowTicks.Add(1)
-			}
-		}
-	}
-}
-
-func (m *Manager) RunActors(ctx context.Context) {
-	ticker := time.NewTicker(200 * time.Millisecond)
+func (m *Manager) runActor(ctx context.Context, room *Room) {
+	ticker := time.NewTicker(time.Second / time.Duration(m.data.TickRate))
 	defer ticker.Stop()
 	for {
 		select {
 		case <-ctx.Done():
-			m.StopActors()
 			return
-		case now := <-ticker.C:
-			if m.Housekeeping(now.UnixMilli()) {
-				m.BroadcastRoomList()
-			}
+		case <-ticker.C:
+			m.tick(room)
 		}
 	}
 }
 
-func (m *Manager) StopActors() {
+func (m *Manager) tick(room *Room) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	for _, room := range m.Rooms {
-		m.stopActorLocked(room)
+	if len(room.Players) == 0 {
+		return
+	}
+	start := time.Now()
+	now := nowMillis()
+	dt := 1 / float64(m.data.TickRate)
+	room.Tick++
+
+	if room.State == "countdown" && now >= room.StartsAt {
+		room.State = "playing"
+		for _, session := range room.Players {
+			m.resetPlayerLocked(session, room, now)
+		}
+		m.broadcastRoomState(room)
+	}
+
+	if room.State == "playing" {
+		m.stepPlayers(room, now, dt)
+		m.stepBullets(room, now, dt)
+		m.stepRespawns(room, now)
+		if now >= room.EndsAt {
+			m.finishMatch(room)
+		}
+	}
+
+	snapshot := m.buildSnapshot(room, now)
+	payload, err := protocol.Encode(snapshot)
+	if err == nil {
+		for _, session := range room.Players {
+			if session.Connected && session.Client != nil {
+				if sendErr := session.Client.Send(payload); sendErr == nil {
+					observability.SnapshotSends.Add(1)
+					observability.SnapshotBytes.Add(int64(len(payload)))
+				} else {
+					observability.DroppedSends.Add(1)
+				}
+			}
+		}
+	}
+
+	if len(room.Events) > 0 {
+		events := protocol.GameEvents{Type: "game_events", Events: append([]protocol.GameEvent(nil), room.Events...)}
+		room.Events = room.Events[:0]
+		m.sendRoom(room, events)
+	}
+
+	observability.Ticks.Add(1)
+	if time.Since(start) > 8*time.Millisecond {
+		observability.SlowTicks.Add(1)
+	}
+}
+
+func (m *Manager) stepPlayers(room *Room, now int64, dt float64) {
+	for _, session := range room.Players {
+		if !session.Connected || !session.Alive {
+			continue
+		}
+		plane := m.data.PlaneByID(session.PlaneID)
+		input := sim.InputCommand{
+			Throttle: session.Input.Throttle,
+			Pitch:    session.Input.Pitch,
+			Yaw:      session.Input.Yaw,
+			Roll:     session.Input.Roll,
+			Fire:     session.Input.Fire,
+		}
+		sim.AdvanceFlight(&session.Body, input, plane, dt)
+		bounded := sim.ClampToWorld(session.Body.Position, m.data.PlayerRadius, m.data)
+		session.Body.Position = bounded.Position
+		hit := sim.ResolveDeskCollisions(&session.Body, m.data.PlayerRadius, m.data, m.index)
+		if hit && now-session.LastCollisionAt > m.data.CollisionCooldownMs {
+			session.LastCollisionAt = now
+			session.HP -= m.data.CollisionDamage
+			pos := session.Body.Position
+			room.emit("collision", now, nil, protocol.StringPtr(session.ID), &pos, nil)
+			if session.HP <= 0 {
+				m.killPlayer(room, session, nil, now)
+			}
+		}
+		if !session.Alive || !session.Input.Fire || session.Body.Parked {
+			continue
+		}
+		interval := int64(1000 / math.Max(1, plane.FireRate))
+		if now-session.LastFireAt < interval {
+			continue
+		}
+		session.LastFireAt = now
+		forward := sim.ForwardFromRotation(session.Body.Rotation)
+		pos := sim.Add(session.Body.Position, sim.Scale(forward, 1.6))
+		room.NextEventID++
+		bullet := &Bullet{
+			ID: room.NextEventID, OwnerID: session.ID,
+			Position: pos, Direction: forward,
+			Speed: plane.BulletSpeed, Damage: plane.Damage, TTL: bulletTTL,
+		}
+		if m.index.SegmentHitsSolid(session.Body.Position, pos, m.data.BulletRadius) {
+			room.emit("collision", now, nil, nil, &pos, nil)
+		} else {
+			room.Bullets = append(room.Bullets, bullet)
+		}
+		room.emit("fire", now, protocol.StringPtr(session.ID), nil, &session.Body.Position, nil)
+	}
+}
+
+func (m *Manager) stepBullets(room *Room, now int64, dt float64) {
+	remaining := room.Bullets[:0]
+	for _, bullet := range room.Bullets {
+		from := bullet.Position
+		to := sim.Add(from, sim.Scale(bullet.Direction, bullet.Speed*dt))
+		bullet.Position = to
+		bullet.TTL -= dt
+		if bullet.TTL <= 0 || sim.BulletHitsWorld(to, m.data) {
+			continue
+		}
+		if m.index.SegmentHitsSolid(from, to, m.data.BulletRadius) {
+			room.emit("collision", now, nil, nil, &to, nil)
+			continue
+		}
+		hitTarget := false
+		for _, target := range room.Players {
+			if !target.Alive || target.ID == bullet.OwnerID || now < target.InvulnerableUntil {
+				continue
+			}
+			delta := sim.Sub(to, target.Body.Position)
+			if sim.Length(delta) > m.data.PlayerRadius+m.data.BulletRadius {
+				continue
+			}
+			damage := math.Min(target.HP, bullet.Damage)
+			target.HP -= damage
+			if owner := room.Players[bullet.OwnerID]; owner != nil {
+				owner.Damage += int(damage)
+			}
+			room.emit("hit", now, protocol.StringPtr(bullet.OwnerID),
+				protocol.StringPtr(target.ID), &to, nil)
+			if target.HP <= 0 {
+				m.killPlayer(room, target, room.Players[bullet.OwnerID], now)
+			}
+			hitTarget = true
+			break
+		}
+		if !hitTarget {
+			remaining = append(remaining, bullet)
+		}
+	}
+	room.Bullets = remaining
+}
+
+func (m *Manager) killPlayer(room *Room, target *Session, killer *Session, now int64) {
+	target.Alive = false
+	target.HP = 0
+	target.Deaths++
+	target.Body.Velocity = sim.Vec3{}
+	target.Body.Speed = 0
+	target.RespawnAt = now + int64(m.data.RespawnSeconds*1000)
+	pos := target.Body.Position
+	var text *string
+	if killer != nil {
+		killer.Kills++
+		killer.Score += 1
+		message := killer.Name + " 击坠了 " + target.Name
+		text = protocol.StringPtr(message)
+	} else {
+		message := target.Name + " 撞毁"
+		text = protocol.StringPtr(message)
+	}
+	room.emit("kill", now, nil, protocol.StringPtr(target.ID), &pos, text)
+}
+
+func (m *Manager) stepRespawns(room *Room, now int64) {
+	for _, session := range room.Players {
+		if session.Alive || now < session.RespawnAt {
+			continue
+		}
+		m.resetPlayerLocked(session, room, now)
+		pos := session.Body.Position
+		room.emit("respawn", now, nil, protocol.StringPtr(session.ID), &pos, nil)
+	}
+}
+
+func (m *Manager) finishMatch(room *Room) {
+	room.State = "finished"
+	standings := make([]protocol.Standing, 0, len(room.Players))
+	for _, session := range room.Players {
+		standings = append(standings, protocol.Standing{
+			ID: session.ID, Name: session.Name, PlaneID: session.PlaneID,
+			Score: session.Score, Kills: session.Kills, Deaths: session.Deaths, Damage: session.Damage,
+		})
+	}
+	sort.Slice(standings, func(i, j int) bool {
+		if standings[i].Score != standings[j].Score {
+			return standings[i].Score > standings[j].Score
+		}
+		if standings[i].Kills != standings[j].Kills {
+			return standings[i].Kills > standings[j].Kills
+		}
+		return standings[i].Damage > standings[j].Damage
+	})
+	m.sendRoom(room, protocol.Result{
+		Type: "result", Standings: standings,
+		DurationSeconds: m.data.MatchSeconds,
+	})
+	m.broadcastRoomState(room)
+}
+
+func (m *Manager) buildSnapshot(room *Room, now int64) protocol.Snapshot {
+	players := make([]protocol.PlayerState, 0, len(room.Players))
+	for _, session := range room.Players {
+		players = append(players, protocol.PlayerState{
+			ID:                session.ID,
+			Position:          session.Body.Position,
+			Rotation:          session.Body.Rotation,
+			Velocity:          session.Body.Velocity,
+			Speed:             session.Body.Speed,
+			HP:                session.HP,
+			Alive:             session.Alive,
+			InvulnerableUntil: session.InvulnerableUntil,
+			RespawnAt:         session.RespawnAt,
+			Parked:            session.Body.Parked,
+		})
+	}
+	bullets := make([]protocol.BulletState, 0, len(room.Bullets))
+	for _, bullet := range room.Bullets {
+		bullets = append(bullets, protocol.BulletState{
+			ID: bullet.ID, OwnerID: bullet.OwnerID,
+			Position: bullet.Position, Direction: bullet.Direction,
+		})
+	}
+	return protocol.Snapshot{
+		Type: "snapshot", Tick: room.Tick, ServerTime: now,
+		Players: players, Bullets: bullets,
 	}
 }

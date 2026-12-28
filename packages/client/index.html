@@ -4,11 +4,14 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <meta name="theme-color" content="#1d2220" />
-    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
-    <title>大家一起打飞机</title>
+    <link rel="icon" href="data:," />
+    <title>大家一起打飞机 · Babylon.js</title>
   </head>
   <body>
-    <div id="root"></div>
-    <script type="module" src="/src/main.tsx"></script>
+    <div id="app">
+      <canvas id="babylon-canvas" aria-label="3D 飞行场景"></canvas>
+      <div id="ui-root"></div>
+    </div>
+    <script type="module" src="/src/main.ts"></script>
   </body>
 </html>

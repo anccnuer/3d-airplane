@@ -13,3 +13,7 @@ server/server
 server/server.exe
 server/bin/
 *.exe
+.blender-env.json
+assets/blender/blends/
+assets/blender/*.png
+IMG*.jpg

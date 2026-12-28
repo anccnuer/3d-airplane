@@ -1,12 +1,18 @@
 package protocol
 
-import "classroom-arena/server/internal/config"
-
-type Vec3 = config.Vec3
+type Vec3 = [3]float64
 
 type Hello struct {
 	Type     string `json:"type"`
 	Versions []int  `json:"versions"`
+}
+
+type Welcome struct {
+	Type       string `json:"type"`
+	PlayerID   string `json:"playerId"`
+	Token      string `json:"token"`
+	ServerTime int64  `json:"serverTime"`
+	TickRate   int    `json:"tickRate"`
 }
 
 type HelloAck struct {
@@ -14,28 +20,6 @@ type HelloAck struct {
 	Version    int    `json:"version"`
 	TickRate   int    `json:"tickRate"`
 	ServerTime int64  `json:"serverTime"`
-}
-
-type InputCommand struct {
-	Type     string  `json:"type"`
-	Seq      int64   `json:"seq"`
-	Tick     int64   `json:"tick"`
-	Throttle float64 `json:"throttle"`
-	Pitch    float64 `json:"pitch"`
-	Yaw      float64 `json:"yaw"`
-	Roll     float64 `json:"roll"`
-	Fire     bool    `json:"fire"`
-}
-
-type SnapshotDelta struct {
-	Type           string        `json:"type"`
-	BaseTick       int64         `json:"baseTick"`
-	Tick           int64         `json:"tick"`
-	ServerTime     int64         `json:"serverTime"`
-	RemovedPlayers []string      `json:"removedPlayers,omitempty"`
-	RemovedBullets []int64       `json:"removedBullets,omitempty"`
-	Players        []PlayerState `json:"players,omitempty"`
-	Bullets        []BulletState `json:"bullets,omitempty"`
 }
 
 type CreateRoom struct {
@@ -76,18 +60,21 @@ type Ping struct {
 	At   int64  `json:"at"`
 }
 
-type Welcome struct {
+type Pong struct {
 	Type       string `json:"type"`
-	PlayerID   string `json:"playerId"`
-	Token      string `json:"token"`
+	At         int64  `json:"at"`
 	ServerTime int64  `json:"serverTime"`
 }
 
-type RoomSummary struct {
-	Code        string `json:"code"`
-	Name        string `json:"name"`
-	State       string `json:"state"`
-	PlayerCount int    `json:"playerCount"`
+type InputCommand struct {
+	Type     string  `json:"type"`
+	Seq      int64   `json:"seq"`
+	Tick     int64   `json:"tick"`
+	Throttle float64 `json:"throttle"`
+	Pitch    float64 `json:"pitch"`
+	Yaw      float64 `json:"yaw"`
+	Roll     float64 `json:"roll"`
+	Fire     bool    `json:"fire"`
 }
 
 type PublicPlayer struct {
@@ -113,14 +100,21 @@ type RoomInfo struct {
 	EndsAt   *int64         `json:"endsAt"`
 }
 
-type RoomList struct {
-	Type  string        `json:"type"`
-	Rooms []RoomSummary `json:"rooms"`
-}
-
 type RoomState struct {
 	Type string   `json:"type"`
 	Room RoomInfo `json:"room"`
+}
+
+type RoomList struct {
+	Type  string `json:"type"`
+	Rooms []Room `json:"rooms"`
+}
+
+type Room struct {
+	Code        string `json:"code"`
+	Name        string `json:"name"`
+	State       string `json:"state"`
+	PlayerCount int    `json:"playerCount"`
 }
 
 type MatchStart struct {
@@ -193,22 +187,5 @@ type ErrorMessage struct {
 	Message string `json:"message"`
 }
 
-type Pong struct {
-	Type       string `json:"type"`
-	At         int64  `json:"at"`
-	ServerTime int64  `json:"serverTime"`
-}
-
-func Clamp(value, min, max float64) float64 {
-	if value < min {
-		return min
-	}
-	if value > max {
-		return max
-	}
-	return value
-}
-
 func StringPtr(value string) *string { return &value }
 func Vec3Ptr(value Vec3) *Vec3       { return &value }
-func Int64Ptr(value int64) *int64    { return &value }

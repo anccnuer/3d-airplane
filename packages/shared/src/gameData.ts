@@ -1,6 +1,8 @@
 import {
   BULLET_RADIUS,
   CAMPUS,
+  CLASSROOM_FLOOR_Y,
+  CLASSROOM_OFFSET,
   COLLISION_COOLDOWN_MS,
   COLLISION_DAMAGE,
   DESK_COLLIDERS,
@@ -14,13 +16,14 @@ import {
   ROOM_CODE_LENGTH,
   SPAWN_INVULNERABLE_SECONDS,
   SPAWN_POINTS,
+  SPAWN_ROTATIONS,
   SPAWN_ROTATION,
   TICK_RATE,
   WORLD,
   type Aabb,
   type Vec3
 } from './constants';
-import { SOLID_COLLIDERS } from './layout';
+import { SOLID_COLLIDERS, WINDOW_OPENING } from './layout';
 import { PLANES, type PlaneConfig } from './planes';
 
 export interface GameData {
@@ -48,6 +51,21 @@ export interface GameData {
   collisionDamage: number;
   collisionCooldownMs: number;
   spawnRotation: Vec3;
+  spawnRotations: Vec3[];
+  windowOpening: {
+    side: string;
+    x: number;
+    z: number;
+    y: number;
+    width: number;
+    height: number;
+    xMin: number;
+    xMax: number;
+    zMin: number;
+    zMax: number;
+    yMin: number;
+    yMax: number;
+  };
   spawnPoints: Vec3[];
   deskColliders: Aabb[];
   solidColliders: Aabb[];
@@ -72,10 +90,14 @@ export function buildGameData(): GameData {
     collisionDamage: COLLISION_DAMAGE,
     collisionCooldownMs: COLLISION_COOLDOWN_MS,
     spawnRotation: [...SPAWN_ROTATION],
+    spawnRotations: SPAWN_ROTATIONS.map((rotation) => [...rotation]),
+    windowOpening: { ...WINDOW_OPENING },
     spawnPoints: SPAWN_POINTS.map((point) => [...point]),
     deskColliders: DESK_COLLIDERS.map((box) => ({
-      min: [...box.min],
-      max: [...box.max]
+      min: [box.min[0] + CLASSROOM_OFFSET[0], box.min[1] + CLASSROOM_FLOOR_Y,
+        box.min[2] + CLASSROOM_OFFSET[1]],
+      max: [box.max[0] + CLASSROOM_OFFSET[0], box.max[1] + CLASSROOM_FLOOR_Y,
+        box.max[2] + CLASSROOM_OFFSET[1]]
     })),
     solidColliders: SOLID_COLLIDERS.map((box) => ({
       min: [...box.min],

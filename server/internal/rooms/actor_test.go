@@ -48,7 +48,8 @@ func TestRoomLifecycleAndSnapshot(t *testing.T) {
 		t.Fatalf("expected playing, got %s", room.State)
 	}
 	before := manager.buildSnapshot(room, time.Now().UnixMilli())
-	if !before.Players[0].Parked {
+	beforeP1 := findPlayer(before, s1.ID)
+	if beforeP1 == nil || !beforeP1.Parked {
 		t.Fatal("player should start parked")
 	}
 	manager.SetInput(s1, protocol.InputCommand{Seq: 1, Throttle: 1})
@@ -60,9 +61,23 @@ func TestRoomLifecycleAndSnapshot(t *testing.T) {
 	if len(snapshot.Players) != 2 {
 		t.Fatalf("expected 2 players in snapshot, got %d", len(snapshot.Players))
 	}
-	if snapshot.Players[0].Parked {
+	afterP1 := findPlayer(snapshot, s1.ID)
+	if afterP1 == nil {
+		t.Fatal("player missing from snapshot")
+	}
+	if afterP1.Parked {
 		t.Fatal("player should take off after throttle")
 	}
+}
+
+// findPlayer 按 ID 定位快照中的玩家；快照顺序来自 map 遍历，不可依赖下标。
+func findPlayer(snapshot protocol.Snapshot, id string) *protocol.PlayerState {
+	for i := range snapshot.Players {
+		if snapshot.Players[i].ID == id {
+			return &snapshot.Players[i]
+		}
+	}
+	return nil
 }
 
 func TestInputSequenceRejectsStale(t *testing.T) {

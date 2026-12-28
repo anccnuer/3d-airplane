@@ -17,3 +17,5 @@ server/bin/
 assets/blender/blends/
 assets/blender/*.png
 IMG*.jpg
+__pycache__/
+*.pyc

@@ -44,18 +44,33 @@ def main():
     sun.rotation_euler = (0.6, 0.2, 0.4)
 
     cam_data = bpy.data.cameras.new('PreviewCam')
-    cam_data.type = 'ORTHO'
-    cam_data.ortho_scale = scale
+    if view == 'eye':
+        cam_data.type = 'PERSP'
+        cam_data.lens = 50.0
+        cam_data.angle = float(opt('--fov', 65)) * 3.14159265 / 180.0
+    else:
+        cam_data.type = 'ORTHO'
+        cam_data.ortho_scale = scale
     cam = bpy.data.objects.new('PreviewCam', cam_data)
     scene.collection.objects.link(cam)
-    if view == 'top':
-        offset = Vector((0, 0, 3))
-    elif view == 'iso':
-        offset = Vector((0.8, -0.9, 0.9))
+    if view == 'eye':
+        pos_raw = opt('--pos', '-74.12,1.6,-38.51')
+        look_raw = opt('--look', '0,4,0')
+        pos = Vector(tuple(float(v) for v in pos_raw.split(',')))
+        look = Vector(tuple(float(v) for v in look_raw.split(',')))
+        # 世界坐标 (x,y,z) -> Blender 坐标 (x,-z,y)
+        cam.location = Vector((pos.x, -pos.z, pos.y))
+        aim = Vector((look.x, -look.z, look.y))
     else:
-        offset = Vector((0.9, -0.8, 0.5))
-    cam.location = target + offset
-    cam.rotation_euler = (target - cam.location).to_track_quat('-Z', 'Y').to_euler()
+        if view == 'top':
+            offset = Vector((0, 0, 3))
+        elif view == 'iso':
+            offset = Vector((0.8, -0.9, 0.9))
+        else:
+            offset = Vector((0.9, -0.8, 0.5))
+        cam.location = target + offset
+        aim = target
+    cam.rotation_euler = (aim - cam.location).to_track_quat('-Z', 'Y').to_euler()
     scene.camera = cam
 
     scene.render.filepath = out

@@ -76,7 +76,7 @@ function enterMenu(): void {
   if (!lobby) {
     lobby = new LobbyScene(world.scene, world.assets);
     lobby.setPreview(null);
-    lobby.start(() => world.scene.render());
+    lobby.start();
   }
   syncMenu();
 }
@@ -86,7 +86,7 @@ function enterHangar(): void {
   screen = 'hangar';
   if (!lobby) {
     lobby = new LobbyScene(world.scene, world.assets);
-    lobby.start(() => world.scene.render());
+    lobby.start();
   }
   lobby.setPreview(selectedPlane);
   syncMenu();
@@ -195,7 +195,7 @@ net.on('result', ({ standings }: { standings: Standing[] }) => {
   menu.update({ screen, standings, ready: false });
   lobby = new LobbyScene(world.scene, world.assets);
   lobby.setPreview(null);
-  lobby.start(() => world.scene.render());
+  lobby.start();
 });
 net.on('error', ({ message }) => {
   menu.update({ error: message });

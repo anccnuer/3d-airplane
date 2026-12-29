@@ -110,23 +110,31 @@ def link_object(obj, collection):
     return obj
 
 
+def _new_mesh_object(name, verts, faces, center_blender, material, collection, rotation=None):
+    """直接构造网格，避免大量 bpy.ops 调用的开销。"""
+    mesh = bpy.data.meshes.new(name)
+    mesh.from_pydata(verts, [], faces)
+    mesh.update()
+    obj = bpy.data.objects.new(name, mesh)
+    collection.objects.link(obj)
+    obj.location = center_blender
+    if rotation:
+        obj.rotation_euler = rotation
+    obj.data.materials.append(material)
+    return obj
+
+
 def add_box(name, center_world, size_world, material, collection, rotation_y=0.0):
     """按世界坐标建长方体；rotation_y 为绕世界 Y 轴的弧度。"""
     sx, sy, sz = size_world
-    bpy.ops.mesh.primitive_cube_add(size=1.0)
-    obj = bpy.context.active_object
-    obj.name = name
-    # 旧集合解绑，挂到目标集合
-    for coll in list(obj.users_collection):
-        coll.objects.unlink(obj)
-    collection.objects.link(obj)
-    obj.scale = (sx, sz, sy)
-    obj.location = world_to_blender(center_world)
-    if rotation_y:
-        # 世界 Y 轴旋转 == Blender Z 轴旋转（同角度）
-        obj.rotation_euler = (0.0, 0.0, rotation_y)
-    obj.data.materials.append(material)
-    return obj
+    hx, hy, hz = sx / 2, sz / 2, sy / 2
+    verts = [(-hx, -hy, -hz), (hx, -hy, -hz), (hx, hy, -hz), (-hx, hy, -hz),
+             (-hx, -hy, hz), (hx, -hy, hz), (hx, hy, hz), (-hx, hy, hz)]
+    faces = [(0, 3, 2, 1), (4, 5, 6, 7), (0, 1, 5, 4),
+             (1, 2, 6, 5), (2, 3, 7, 6), (3, 0, 4, 7)]
+    rot = (0.0, 0.0, rotation_y) if rotation_y else None
+    return _new_mesh_object(name, verts, faces, world_to_blender(center_world),
+                            material, collection, rot)
 
 
 def add_box_aabb(name, box, material, collection):
@@ -139,30 +147,40 @@ def add_box_aabb(name, box, material, collection):
 
 def add_cylinder(name, center_world, radius, height, material, collection,
                  radius_top=None, vertices=8, rotation=None):
-    bpy.ops.mesh.primitive_cone_add(
-        vertices=vertices,
-        radius1=radius,
-        radius2=radius if radius_top is None else radius_top,
-        depth=height,
-    )
-    obj = bpy.context.active_object
-    obj.name = name
-    for coll in list(obj.users_collection):
-        coll.objects.unlink(obj)
-    collection.objects.link(obj)
-    obj.location = world_to_blender(center_world)
-    if rotation:
-        obj.rotation_euler = rotation
-    obj.data.materials.append(material)
-    return obj
+    r2 = radius if radius_top is None else radius_top
+    hz = height / 2
+    verts, faces = [], []
+    for i in range(vertices):
+        angle = i * 2 * math.pi / vertices
+        verts.append((radius * math.cos(angle), radius * math.sin(angle), -hz))
+    apex = None
+    if r2 <= 1e-5:
+        apex = len(verts)
+        verts.append((0.0, 0.0, hz))
+    else:
+        for i in range(vertices):
+            angle = i * 2 * math.pi / vertices
+            verts.append((r2 * math.cos(angle), r2 * math.sin(angle), hz))
+    faces.append(tuple(reversed(range(vertices))))
+    for i in range(vertices):
+        nxt = (i + 1) % vertices
+        if apex is None:
+            faces.append((i, nxt, vertices + nxt, vertices + i))
+        else:
+            faces.append((i, nxt, apex))
+    if apex is None:
+        faces.append(tuple(range(vertices, vertices * 2)))
+    return _new_mesh_object(name, verts, faces, world_to_blender(center_world),
+                            material, collection, rotation)
 
 
 def add_uv_sphere(name, center_world, radius, material, collection, segments=8, rings=5):
-    bpy.ops.mesh.primitive_uv_sphere_add(segments=segments, ring_count=rings, radius=radius)
-    obj = bpy.context.active_object
-    obj.name = name
-    for coll in list(obj.users_collection):
-        coll.objects.unlink(obj)
+    bm = bmesh.new()
+    bmesh.ops.create_uvsphere(bm, u_segments=segments, v_segments=rings, radius=radius)
+    mesh = bpy.data.meshes.new(name)
+    bm.to_mesh(mesh)
+    bm.free()
+    obj = bpy.data.objects.new(name, mesh)
     collection.objects.link(obj)
     obj.location = world_to_blender(center_world)
     obj.data.materials.append(material)
@@ -170,11 +188,12 @@ def add_uv_sphere(name, center_world, radius, material, collection, segments=8, 
 
 
 def add_icosphere(name, center_world, radius, material, collection, subdivisions=1):
-    bpy.ops.mesh.primitive_ico_sphere_add(subdivisions=subdivisions, radius=radius)
-    obj = bpy.context.active_object
-    obj.name = name
-    for coll in list(obj.users_collection):
-        coll.objects.unlink(obj)
+    bm = bmesh.new()
+    bmesh.ops.create_icosphere(bm, subdivisions=subdivisions, radius=radius)
+    mesh = bpy.data.meshes.new(name)
+    bm.to_mesh(mesh)
+    bm.free()
+    obj = bpy.data.objects.new(name, mesh)
     collection.objects.link(obj)
     obj.location = world_to_blender(center_world)
     obj.data.materials.append(material)
@@ -332,9 +351,32 @@ def save_blend(path):
     print('BLEND_SAVED', path)
 
 
-def export_glb(path):
+def merge_meshes_by_material():
+    """按材质合并静态网格（仅用于无节点命名依赖的校园模型）。"""
+    bpy.context.view_layer.update()
+    groups = {}
+    for obj in list(bpy.data.objects):
+        if obj.type != 'MESH' or not obj.data.materials:
+            continue
+        groups.setdefault(obj.data.materials[0].name, []).append(obj)
+    for mat_name, objs in groups.items():
+        if len(objs) < 2:
+            continue
+        bpy.ops.object.select_all(action='DESELECT')
+        for obj in objs:
+            obj.select_set(True)
+        bpy.context.view_layer.objects.active = objs[0]
+        bpy.ops.object.join()
+        objs[0].name = 'Merged_' + mat_name
+    bpy.ops.object.select_all(action='DESELECT')
+    print('MERGED_MESHES', len(bpy.data.objects))
+
+
+def export_glb(path, merge_by_material=False):
     """导出 GLB（与 skill 的 export_glb.py 参数一致）。"""
     os.makedirs(os.path.dirname(path), exist_ok=True)
+    if merge_by_material:
+        merge_meshes_by_material()
     bpy.ops.export_scene.gltf(
         filepath=path,
         export_format='GLB',

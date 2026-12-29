@@ -61,22 +61,23 @@ export const COLLISION_DAMAGE = 4;
 export const COLLISION_COOLDOWN_MS = 650;
 
 function createDeskColliders(): Aabb[] {
+  // 黑板位于西墙，学生朝西（-X）：3 列沿 X、4 排沿 Z（由南向北），桌面长边沿 Z
   const desks: Aabb[] = [];
-  const columns = 4;
-  const rows = 3;
+  const columns = 3;
+  const rows = 4;
   const spacingX = 3.0;
   const spacingZ = 2.6;
   const startX = -((columns - 1) * spacingX) / 2;
-  const startZ = -((rows - 1) * spacingZ) / 2;
-  const halfWidth = 0.55;
-  const halfDepth = 0.3;
+  const startZ = ((rows - 1) * spacingZ) / 2;
+  const halfWidth = 0.3;
+  const halfDepth = 0.55;
   const deskBottom = 0.05;
   const deskTop = 0.75;
 
   for (let row = 0; row < rows; row += 1) {
+    const z = startZ - row * spacingZ;
     for (let column = 0; column < columns; column += 1) {
       const x = startX + column * spacingX;
-      const z = startZ + row * spacingZ;
       desks.push({
         min: [x - halfWidth, deskBottom, z - halfDepth],
         max: [x + halfWidth, deskTop, z + halfDepth]
@@ -89,8 +90,8 @@ function createDeskColliders(): Aabb[] {
 
 export const DESK_COLLIDERS: Aabb[] = createDeskColliders();
 
-/** 出生点：位于靠窗一排课桌上方，机头按各出生点对准原二楼窗中心。 */
-export const SPAWN_DESK_INDICES = [1, 2, 5, 6] as const;
+/** 出生点：位于靠南窗两排课桌上方，机头按各出生点对准原二楼窗中心。 */
+export const SPAWN_DESK_INDICES = [3, 4, 5, 7] as const;
 
 export const SPAWN_POINTS: Vec3[] = SPAWN_DESK_INDICES.map((index) => {
   const desk = DESK_COLLIDERS[index];

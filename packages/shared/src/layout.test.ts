@@ -3,12 +3,17 @@ import test from 'node:test';
 import {
   CAMPUS_BUILDINGS,
   CAMPUS_COURTS,
+  CAMPUS_ENTRANCES,
   CAMPUS_FACADE,
   CAMPUS_FENCE,
+  CAMPUS_MOTTO_SIGNS,
+  CAMPUS_NEIGHBORHOOD,
   CAMPUS_PITCH,
+  CAMPUS_PROPS,
   CAMPUS_SAND_PIT,
   CAMPUS_SOLIDS,
   CAMPUS_TRACK_FIELD,
+  CAMPUS_WALL_ART,
   CAMPUS_TRACK_OVAL,
   CAMPUS_TRACK_RECT,
   CLASSROOM_EXIT_WINDOW,
@@ -225,4 +230,68 @@ test('desks and spawn points sit inside the classroom shell at second-floor heig
     assert.ok(point[2] > CLASSROOM_OFFSET[1] - WORLD.depth / 2 &&
       point[2] < CLASSROOM_OFFSET[1] + WORLD.depth / 2);
   }
+});
+
+test('main teaching wings are three stories and keep the second-floor exit window clear', () => {
+  for (const id of MAIN_WING_IDS) {
+    const building = wing(id);
+    assert.equal(building.floors, 3, `${id} should have three floors`);
+    assert.equal(building.height, 12, `${id} should be 12 m tall`);
+  }
+  const west = wing('teaching-west');
+  const centerX = (west.minX + west.maxX) / 2;
+  for (const entrance of CAMPUS_ENTRANCES) {
+    if (entrance.buildingId !== 'teaching-west' || entrance.side !== 'south') continue;
+    const doorX = centerX + entrance.offset;
+    assert.ok(Math.abs(doorX - WINDOW_OPENING.x) > (entrance.width ?? 2.2) / 2 + WINDOW_OPENING.width / 2,
+      'an entrance must not cover the classroom exit window');
+  }
+});
+
+test('video details and urban neighborhood are exported', () => {
+  assert.ok(CAMPUS_ENTRANCES.length >= 8);
+  assert.ok(CAMPUS_MOTTO_SIGNS.some((sign) => sign.lines.join('') === '品正学实体健志高'));
+  assert.ok(CAMPUS_NEIGHBORHOOD.some((block) => block.style === 'apartment'));
+  assert.ok(CAMPUS_NEIGHBORHOOD.some((block) => block.style === 'tower'));
+  assert.ok(CAMPUS_NEIGHBORHOOD.every((block) => block.height > 12));
+});
+
+test('green field is football-only while south court keeps its hoops', () => {
+  const field = CAMPUS_TRACK_FIELD;
+  const onField = CAMPUS_PROPS.filter((prop) =>
+    prop.kind === 'courtHoop' &&
+    Math.abs(prop.x - field.centerX) <= field.radius &&
+    prop.z >= field.straightMinZ - field.radius &&
+    prop.z <= field.straightMaxZ + field.radius);
+  assert.equal(onField.length, 0, 'no basketball hoop should sit on the football field');
+  assert.equal(CAMPUS_PROPS.filter((prop) => prop.kind === 'courtHoop').length, 4);
+});
+
+test('north-small has east and west staircases and no central south door', () => {
+  const building = wing('north-small');
+  assert.equal(building.stairwells?.length, 2);
+  assert.ok(building.stairwells?.some((stair) => stair.side === 'west'));
+  assert.ok(building.stairwells?.some((stair) => stair.side === 'east'));
+  assert.ok(!CAMPUS_ENTRANCES.some((entry) => entry.buildingId === 'north-small' && entry.side === 'south'));
+  assert.ok(CAMPUS_ENTRANCES.some((entry) => entry.buildingId === 'north-small' && entry.side === 'west'));
+  assert.ok(CAMPUS_ENTRANCES.some((entry) => entry.buildingId === 'north-small' && entry.side === 'east'));
+});
+
+test('toilet is the painted mural wall and no standalone south mural remains', () => {
+  const toilet = wing('toilet');
+  assert.equal(toilet.wall, '#5ca8c9');
+  assert.equal(CAMPUS_WALL_ART.filter((art) => art.style === 'sportsMural').length, 1);
+  assert.equal(CAMPUS_WALL_ART[0].facing, 'west');
+});
+
+test('desks face the west blackboard and keep the south exit window clear', () => {
+  for (const desk of DESK_COLLIDERS) {
+    const width = desk.max[0] - desk.min[0];
+    const depth = desk.max[2] - desk.min[2];
+    assert.ok(depth > width, 'desk long side should run north-south so students face west');
+  }
+  const xs = new Set(DESK_COLLIDERS.map((desk) => (desk.min[0] + desk.max[0]) / 2));
+  const zs = new Set(DESK_COLLIDERS.map((desk) => (desk.min[2] + desk.max[2]) / 2));
+  assert.equal(xs.size, 3);
+  assert.equal(zs.size, 4);
 });

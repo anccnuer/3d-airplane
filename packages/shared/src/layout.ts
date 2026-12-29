@@ -146,23 +146,27 @@ export const ROOM_SOLIDS: Aabb[] = ROOM_WALL_SEGMENTS.map((segment) => ({
 
 export type CampusSide = 'north' | 'south' | 'east' | 'west';
 
-/** 建筑统一采用照片中的红墙、白窗带、深红屋顶。 */
+/** 建筑统一采用实拍中的砖红墙、白色檐口/竖窗带、深蓝门、金色校训。 */
 export const CAMPUS_FACADE = {
-  wall: '#a44739',
-  roof: '#7e3429',
-  trim: '#c65a45',
-  window: '#e6e2d8',
-  door: '#4b4f52'
+  wall: '#b8483c',
+  roof: '#8d3b31',
+  trim: '#d76a55',
+  cornice: '#f2f0ea',
+  window: '#f2f0ea',
+  glass: '#3b4b5a',
+  door: '#2b4257',
+  gold: '#d9b45a',
+  picket: '#f2f0ea'
 } as const;
 
-/** 操场与校园地面配色（与校园平面图色值对齐）。 */
+/** 操场与校园地面配色（以实拍视频为准：灰砖、旧红胶、深绿条纹草皮）。 */
 export const CAMPUS_GROUND_PALETTE = {
-  paving: '#f7d895',
-  rubber: '#e99072',
-  rubberDark: '#da8872',
-  grassDark: '#467842',
-  grassLight: '#9fcc86',
-  line: '#ffffff'
+  paving: '#9d9d9a',
+  rubber: '#a4504a',
+  rubberDark: '#8e4742',
+  grassDark: '#2f6b36',
+  grassLight: '#4e8a46',
+  line: '#f2f2ea'
 } as const;
 
 export interface CampusDoor {
@@ -196,7 +200,7 @@ export interface CampusBuilding extends CampusRect {
   attachedSides?: CampusSide[];
   trim?: string;
   doorColor?: string;
-  windowStyle?: 'band' | 'small';
+  windowStyle?: 'band' | 'small' | 'annex';
   bandSpacing?: number;
   bandWidth?: number;
   stairwells?: CampusStairwell[];
@@ -208,61 +212,76 @@ type BuildingSpec = Omit<CampusBuilding, keyof CampusRect> & { px: PlanPixelRect
 const BUILDING_SPECS: BuildingSpec[] = [
   {
     id: 'warehouse', name: '库房', px: { minX: 255, maxX: 490, minY: 255, maxY: 310 },
-    height: 6, wall: CAMPUS_FACADE.wall, roof: CAMPUS_FACADE.roof,
-    labelSide: 'south', doorSide: 'north'
-  },
-  {
-    id: 'north-small', name: '北小楼', px: { minX: 545, maxX: 770, minY: 255, maxY: 340 },
-    height: 10, wall: CAMPUS_FACADE.wall, roof: CAMPUS_FACADE.roof,
+    height: 5.4, floors: 1, windowStyle: 'annex',
+    wall: CAMPUS_FACADE.wall, roof: CAMPUS_FACADE.roof,
     labelSide: 'south', doorSide: 'south'
   },
   {
+    id: 'north-small', name: '北小楼', px: { minX: 545, maxX: 770, minY: 255, maxY: 340 },
+    height: 12, floors: 3, wall: CAMPUS_FACADE.wall, roof: CAMPUS_FACADE.roof,
+    labelSide: 'south', trim: CAMPUS_FACADE.cornice,
+    // 北小楼中间无大门，从东西两侧楼梯上楼
+    stairwells: [
+      { side: 'west', offset: 0, width: 6.0, protrusion: 3.0 },
+      { side: 'east', offset: -4.3, width: 5.8, protrusion: 3.0 }
+    ],
+    doors: [
+      { side: 'west', offset: 0 },
+      { side: 'east', offset: -4.3 }
+    ]
+  },
+  {
     id: 'small-class', name: '教室', px: { minX: 245, maxX: 345, minY: 350, maxY: 425 },
-    height: 8, wall: CAMPUS_FACADE.wall, roof: CAMPUS_FACADE.roof,
+    height: 4.8, floors: 1, windowStyle: 'annex',
+    wall: CAMPUS_FACADE.wall, roof: CAMPUS_FACADE.roof,
     labelSide: 'south', doorSide: 'south'
   },
   {
     id: 'multimedia', name: '多媒体教室', px: { minX: 355, maxX: 520, minY: 350, maxY: 440 },
-    height: 9, wall: CAMPUS_FACADE.wall, roof: CAMPUS_FACADE.roof,
+    height: 4.8, floors: 1, windowStyle: 'annex',
+    wall: CAMPUS_FACADE.wall, roof: CAMPUS_FACADE.roof,
     labelSide: 'south', doorSide: 'south'
   },
   {
     id: 'teaching-north', name: '教学楼', px: { minX: 462, maxX: 762, minY: 448, maxY: 590 },
-    height: 16, wall: CAMPUS_FACADE.wall, roof: CAMPUS_FACADE.roof,
-    labelSide: 'east', doorSide: 'east', complexId: 'main', attachedSides: ['south']
+    height: 12, floors: 3, wall: CAMPUS_FACADE.wall, roof: CAMPUS_FACADE.roof,
+    labelSide: 'east', doorSide: 'east', complexId: 'main', showLabel: false,
+    trim: CAMPUS_FACADE.cornice
   },
   {
     id: 'teaching-west', name: '教学楼', px: { minX: 226, maxX: 520, minY: 581, maxY: 752 },
-    height: 16, wall: CAMPUS_FACADE.wall, roof: CAMPUS_FACADE.roof,
-    labelSide: 'west', doorSide: 'west', complexId: 'main', attachedSides: ['north', 'east']
+    height: 12, floors: 3, wall: CAMPUS_FACADE.wall, roof: CAMPUS_FACADE.roof,
+    labelSide: 'west', doorSide: 'west', complexId: 'main', showLabel: false,
+    trim: CAMPUS_FACADE.cornice
   },
   {
     id: 'office', name: '办公楼', px: { minX: 479, maxX: 695, minY: 744, maxY: 865 },
-    height: 12, wall: CAMPUS_FACADE.wall, roof: CAMPUS_FACADE.roof,
-    labelSide: 'south', doorSide: 'south', complexId: 'main', attachedSides: ['north', 'west']
+    height: 12, floors: 3, wall: CAMPUS_FACADE.wall, roof: CAMPUS_FACADE.roof,
+    labelSide: 'south', doorSide: 'south', complexId: 'main', showLabel: false,
+    trim: CAMPUS_FACADE.cornice
   },
   {
     id: 'toilet', name: '厕所', px: { minX: 1060, maxX: 1110, minY: 550, maxY: 1055 },
-    height: 3.4, floors: 1, wall: '#f1ece1', roof: '#e8dcaa', trim: '#ded3b0',
+    height: 3.4, floors: 1, wall: '#5ca8c9', roof: '#e8e2c8', trim: '#e8e2c8',
     doorColor: '#2c5f9e', windowStyle: 'small',
     labelSide: 'west', doorSide: 'west', showLabel: false
   },
   {
     id: 'guard', name: '传达室', px: { minX: 200, maxX: 265, minY: 880, maxY: 1015 },
-    height: 4, wall: CAMPUS_FACADE.wall, roof: CAMPUS_FACADE.roof,
+    height: 4.2, floors: 1, windowStyle: 'annex',
+    wall: CAMPUS_FACADE.wall, roof: CAMPUS_FACADE.roof,
     labelSide: 'south', doorSide: 'east', trim: CAMPUS_FACADE.trim
   },
   {
     id: 'wisdom', name: '智慧楼', px: { minX: 150, maxX: 1135, minY: 1060, maxY: 1180 },
     height: 12, floors: 3, wall: CAMPUS_FACADE.wall, roof: CAMPUS_FACADE.roof,
-    labelSide: 'north', bandSpacing: 22, bandWidth: 4.0,
+    labelSide: 'north', bandSpacing: 8.5, bandWidth: 2.8, trim: CAMPUS_FACADE.cornice,
     doors: [{ side: 'north', offset: -78 }, { side: 'north', offset: 78 }],
     stairwells: [
       { side: 'north', offset: -78, width: 9, protrusion: 5 },
       { side: 'north', offset: 78, width: 9, protrusion: 5 }
     ],
-    signOnStairwell: true,
-    trim: CAMPUS_FACADE.trim
+    signOnStairwell: true
   }
 ];
 
@@ -350,12 +369,31 @@ export const CAMPUS_HEDGES: Aabb[] = [
 /** 花坛绿篱（仅保留庭院内侧，不侵入教学楼与跑道之间的间隙）。 */
 export const CAMPUS_PLANTERS: Aabb[] = [];
 
-/** 参考图中篮球场四角的圆形树冠。 */
-export const CAMPUS_TREES: { x: number; z: number; scale: number }[] = [
-  { ...pxToWorld(450, 920), scale: 1.1 },
-  { ...pxToWorld(460, 1000), scale: 1.0 },
-  { ...pxToWorld(750, 920), scale: 1.15 },
-  { ...pxToWorld(755, 1000), scale: 1.05 }
+/** 实拍为冬季落叶树：跑道东侧高杨树、庭院与花坛小树，均无绿色球冠。 */
+export interface CampusTree {
+  x: number;
+  z: number;
+  scale: number;
+  kind: 'poplar' | 'ornamental';
+}
+
+export const CAMPUS_TREES: CampusTree[] = [
+  // 跑道东侧厕所北段与跑道边一排高杨树
+  ...[340, 420, 500].map((py) => ({
+    ...pxToWorld(1085, py), scale: 1.35, kind: 'poplar' as const
+  })),
+  ...[600, 700, 800, 900, 980].map((py) => ({
+    ...pxToWorld(1055, py), scale: 1.2, kind: 'poplar' as const
+  })),
+  // 篮球场四角与西门广场的观赏树
+  { ...pxToWorld(450, 920), scale: 1.05, kind: 'ornamental' },
+  { ...pxToWorld(460, 1000), scale: 1.0, kind: 'ornamental' },
+  { ...pxToWorld(750, 920), scale: 1.1, kind: 'ornamental' },
+  { ...pxToWorld(755, 1000), scale: 1.0, kind: 'ornamental' },
+  ...[300, 395, 490, 585, 680, 775].map((py) => ({
+    ...pxToWorld(205, py), scale: 1.15, kind: 'poplar' as const
+  })),
+  { ...pxToWorld(360, 810), scale: 0.9, kind: 'ornamental' }
 ];
 
 export interface CampusFenceSegment {
@@ -438,19 +476,35 @@ const CAMPUS_BUILDING_SOLIDS: Aabb[] = CAMPUS_BUILDINGS.flatMap((building) => {
       max: [building.maxX + 0.7, building.height + 0.9, building.maxZ + 0.7]
     }];
   const cx = (building.minX + building.maxX) / 2;
+  const cz = (building.minZ + building.maxZ) / 2;
   for (const stair of building.stairwells ?? []) {
-    const sx = cx + stair.offset;
     const halfW = stair.width / 2 + 0.7;
-    if (stair.side === 'north') {
-      boxes.push({
-        min: [sx - halfW, 0, building.minZ - stair.protrusion - 0.7],
-        max: [sx + halfW, building.height + 1.35, building.minZ + 0.7]
-      });
-    } else if (stair.side === 'south') {
-      boxes.push({
-        min: [sx - halfW, 0, building.maxZ - 0.7],
-        max: [sx + halfW, building.height + 1.35, building.maxZ + stair.protrusion + 0.7]
-      });
+    if (stair.side === 'north' || stair.side === 'south') {
+      const sx = cx + stair.offset;
+      if (stair.side === 'north') {
+        boxes.push({
+          min: [sx - halfW, 0, building.minZ - stair.protrusion - 0.7],
+          max: [sx + halfW, building.height + 1.35, building.minZ + 0.7]
+        });
+      } else {
+        boxes.push({
+          min: [sx - halfW, 0, building.maxZ - 0.7],
+          max: [sx + halfW, building.height + 1.35, building.maxZ + stair.protrusion + 0.7]
+        });
+      }
+    } else {
+      const sz = cz + stair.offset;
+      if (stair.side === 'west') {
+        boxes.push({
+          min: [building.minX - stair.protrusion - 0.7, 0, sz - halfW],
+          max: [building.minX + 0.7, building.height + 1.35, sz + halfW]
+        });
+      } else {
+        boxes.push({
+          min: [building.maxX - 0.7, 0, sz - halfW],
+          max: [building.maxX + stair.protrusion + 0.7, building.height + 1.35, sz + halfW]
+        });
+      }
     }
   }
   return boxes;
@@ -469,7 +523,136 @@ export const SOLID_COLLIDERS: Aabb[] = [...ROOM_SOLIDS, ...CAMPUS_SOLIDS];
 export const CAMERA_SOLIDS: Aabb[] = [...ROOM_SOLIDS, ...CAMPUS_BUILDING_SOLIDS];
 
 /* ------------------------------------------------------------------ */
-/* 校园远景（确定性，Blender 生成器直接消费）                             */
+/* 实拍细节：入口、校训、设施、彩绘墙、连廊与城市背景                       */
+/* ------------------------------------------------------------------ */
+
+export interface CampusEntrance {
+  buildingId: string;
+  side: CampusSide;
+  /** 沿立面方向相对楼体中心的偏移（米）。 */
+  offset: number;
+  number?: string;
+  canopy: boolean;
+  steps: number;
+  ramp?: boolean;
+  width?: number;
+}
+
+/** 与立面白窗带避让的门位；教学西楼南立面正中（x=-45.63）为起飞窗，禁止设门。 */
+export const CAMPUS_ENTRANCES: CampusEntrance[] = [
+  { buildingId: 'teaching-north', side: 'east', offset: 0, number: '3', canopy: true, steps: 2, width: 2.4 },
+  { buildingId: 'teaching-west', side: 'west', offset: -8, number: '1', canopy: true, steps: 3, width: 2.4 },
+  { buildingId: 'teaching-west', side: 'south', offset: 12, canopy: true, steps: 2, width: 2.2 },
+  { buildingId: 'office', side: 'south', offset: 0, number: '2', canopy: true, steps: 3, ramp: true, width: 2.8 },
+  { buildingId: 'north-small', side: 'west', offset: 0, canopy: true, steps: 2, width: 2.0 },
+  { buildingId: 'north-small', side: 'east', offset: -4.3, canopy: true, steps: 2, width: 2.0 },
+  { buildingId: 'multimedia', side: 'south', offset: 0, canopy: true, steps: 1, width: 2.0 },
+  { buildingId: 'small-class', side: 'south', offset: 0, canopy: true, steps: 1, width: 2.0 },
+  { buildingId: 'warehouse', side: 'south', offset: -10, canopy: false, steps: 1, width: 2.0 },
+  { buildingId: 'guard', side: 'east', offset: 0, canopy: false, steps: 1, width: 1.6 }
+];
+
+export interface CampusMottoSign {
+  buildingId: string;
+  side: CampusSide;
+  offset: number;
+  y: number;
+  lines: string[];
+  color: 'gold' | 'blue' | 'white' | 'red';
+  charHeight: number;
+  emblem?: 'leaf' | 'sun';
+}
+
+/** 金色竖排校训与蓝色个性标语（实拍墙面）。 */
+export const CAMPUS_MOTTO_SIGNS: CampusMottoSign[] = [
+  { buildingId: 'office', side: 'west', offset: 0, y: 7.2, lines: ['品正', '学实', '体健', '志高'], color: 'gold', charHeight: 1.25, emblem: 'leaf' },
+  { buildingId: 'teaching-west', side: 'west', offset: 8, y: 7.0, lines: ['品正', '学实', '体健', '志高'], color: 'gold', charHeight: 1.2, emblem: 'leaf' },
+  { buildingId: 'teaching-north', side: 'east', offset: -7, y: 7.0, lines: ['勤奋', '团结', '诚实', '勇敢'], color: 'gold', charHeight: 1.15 },
+  { buildingId: 'wisdom', side: 'north', offset: 0, y: 7.0, lines: ['保护', '个性', '尊重', '个性'], color: 'blue', charHeight: 1.1, emblem: 'sun' }
+];
+
+export type CampusPropKind =
+  | 'bulletin' | 'displayStand' | 'led' | 'notice' | 'bin' | 'mailbox'
+  | 'booth' | 'planter' | 'bench' | 'picket' | 'shrub' | 'snow'
+  | 'courtHoop' | 'bollard' | 'flagpole';
+
+export interface CampusProp {
+  kind: CampusPropKind;
+  x: number;
+  z: number;
+  y?: number;
+  rotationY?: number;
+  width?: number;
+  depth?: number;
+  height?: number;
+}
+
+const WEST_WALK_X = pxToWorld(205, 0).x;
+const WEST_WALL_X = pxToWorld(216, 0).x;
+const COURT_CENTER_Z = (CAMPUS_COURTS.minZ + CAMPUS_COURTS.maxZ) / 2;
+
+export const CAMPUS_PROPS: CampusProp[] = [
+  // 西侧通道带弧形顶的玻璃宣传栏
+  ...[330, 385, 440, 495, 550].map((py) => ({
+    kind: 'bulletin' as const, ...pxToWorld(204, py), rotationY: Math.PI / 2
+  })),
+  // 教学西楼西墙南侧宣传栏
+  ...[630, 690].map((py) => ({
+    kind: 'bulletin' as const, ...pxToWorld(217, py), rotationY: -Math.PI / 2
+  })),
+  // 教学西楼南立面窗下斜置展示台（避让起飞窗与南侧门）
+  ...[260, 290, 320, 350, 410, 440, 470, 500].map((px) => ({
+    kind: 'displayStand' as const, ...pxToWorld(px, 766), rotationY: 0
+  })),
+  // 办公楼与教学楼转角的大屏、公示牌、信箱、电话亭、桌椅
+  { kind: 'led', ...pxToWorld(472, 782), rotationY: 0, width: 5.2, height: 3.0 },
+  { kind: 'led', ...pxToWorld(446, 760), rotationY: -Math.PI / 2, width: 4.0, height: 2.6 },
+  { kind: 'notice', ...pxToWorld(490, 770), rotationY: 0, width: 2.6, height: 1.6 },
+  { kind: 'notice', ...pxToWorld(240, 795), rotationY: 0, width: 2.4, height: 1.4 },
+  { kind: 'booth', ...pxToWorld(470, 825), rotationY: 0 },
+  { kind: 'mailbox', ...pxToWorld(482, 810), rotationY: 0 },
+  { kind: 'bin', ...pxToWorld(460, 785) },
+  { kind: 'bin', ...pxToWorld(486, 785) },
+  { kind: 'bin', ...pxToWorld(214, 600) },
+  { kind: 'bin', ...pxToWorld(222, 600) },
+  { kind: 'bench', ...pxToWorld(455, 845) },
+  { kind: 'planter', ...pxToWorld(1030, 890), height: 0.85 },
+  { kind: 'planter', ...pxToWorld(790, 600), height: 0.85 },
+  { kind: 'flagpole', ...pxToWorld(925, 1070), height: 11 },
+  // 南侧深灰球场四架蓝底座篮架
+  { kind: 'courtHoop', x: CAMPUS_COURTS.minX - 0.8, z: COURT_CENTER_Z, rotationY: Math.PI / 2 },
+  { kind: 'courtHoop', x: CAMPUS_COURT_SPLIT_X - 0.5, z: COURT_CENTER_Z, rotationY: -Math.PI / 2 },
+  { kind: 'courtHoop', x: CAMPUS_COURT_SPLIT_X + 0.5, z: COURT_CENTER_Z, rotationY: Math.PI / 2 },
+  { kind: 'courtHoop', x: CAMPUS_COURTS.maxX + 0.8, z: COURT_CENTER_Z, rotationY: -Math.PI / 2 },
+  // 西门广场警示桩
+  { kind: 'bollard', x: -79.5, z: 12.4 },
+  { kind: 'bollard', x: -79.5, z: 28.1 }
+];
+
+/** 彩绘矮墙与体育横幅围栏：相邻校园围墙内侧，不新增碰撞体。 */
+export interface CampusWallArt {
+  min: Vec3;
+  max: Vec3;
+  facing: CampusSide;
+  style: 'sportsMural' | 'sportsBanner';
+}
+
+export const CAMPUS_WALL_ART: CampusWallArt[] = [
+  // 彩绘直接覆盖厕所西立面（实拍中的高位小窗、蓝紫拱门与儿童运动壁画）
+  {
+    min: [pxToWorld(1058, 0).x, 0, pxToWorld(0, 560).z],
+    max: [pxToWorld(1060, 0).x, 2.2, pxToWorld(0, 1040).z],
+    facing: 'west', style: 'sportsMural'
+  },
+  {
+    min: [pxToWorld(1051, 0).x, 0, pxToWorld(0, 360).z],
+    max: [pxToWorld(1053, 0).x, 2.0, pxToWorld(0, 980).z],
+    facing: 'west', style: 'sportsBanner'
+  }
+];
+
+/* ------------------------------------------------------------------ */
+/* 校园远景：确定性城市住宅与高层（以实拍为准，无山丘云朵）                 */
 /* ------------------------------------------------------------------ */
 
 function makeRandom(seed: number): () => number {
@@ -480,64 +663,64 @@ function makeRandom(seed: number): () => number {
   };
 }
 
-export interface CampusSkylineBlock extends CampusRect {
+export interface CampusNeighborBlock extends CampusRect {
   height: number;
   tone: number;
+  style: 'apartment' | 'tower';
+  roof: 'red' | 'flat';
 }
 
-function buildSkyline(): CampusSkylineBlock[] {
-  const random = makeRandom(0xc0ffee);
-  const blocks: CampusSkylineBlock[] = [];
-  for (let index = 0; index < 24; index += 1) {
-    const angle = (index / 24) * Math.PI * 2;
-    const radius = 135 + random() * 58;
+function buildNeighborhood(): CampusNeighborBlock[] {
+  const random = makeRandom(0x5c00b);
+  const near: PlanPixelRect[] = [
+    // 西侧（燕京南北街外）5-6 层老旧红/米色住宅
+    { minX: -160, maxX: -112, minY: -88, maxY: -18 },
+    { minX: -162, maxX: -115, minY: 8, maxY: 78 },
+    // 北侧住宅
+    { minX: -92, maxX: -22, minY: -166, maxY: -120 },
+    { minX: 4, maxX: 74, minY: -168, maxY: -122 },
+    { minX: 92, maxX: 156, minY: -162, maxY: -118 },
+    // 东侧住宅
+    { minX: 116, maxX: 164, minY: -88, maxY: -8 },
+    { minX: 118, maxX: 166, minY: 14, maxY: 84 },
+    // 南侧住宅
+    { minX: -92, maxX: -18, minY: 118, maxY: 162 },
+    { minX: 12, maxX: 82, minY: 120, maxY: 164 }
+  ];
+  const blocks: CampusNeighborBlock[] = near.map((rect) => ({
+    ...pxRect(rect),
+    height: 17 + random() * 7,
+    tone: random(),
+    style: 'apartment',
+    roof: 'red'
+  }));
+  // 更远处的 18-26 层灰白/橙色高层塔楼
+  for (let index = 0; index < 16; index += 1) {
+    const angle = (index / 16) * Math.PI * 2 + 0.12;
+    const radius = 185 + random() * 70;
     const x = Math.cos(angle) * radius;
-    const z = Math.sin(angle) * radius * 0.9;
-    const width = 10 + random() * 16;
-    const depth = 10 + random() * 16;
+    const z = Math.sin(angle) * radius * 0.92;
+    const width = 14 + random() * 12;
+    const depth = 12 + random() * 10;
     blocks.push({
       minX: x - width / 2,
       maxX: x + width / 2,
       minZ: z - depth / 2,
       maxZ: z + depth / 2,
-      height: 16 + random() * 30,
-      tone: random()
+      height: 48 + random() * 32,
+      tone: random(),
+      style: 'tower',
+      roof: 'flat'
     });
   }
   return blocks;
 }
 
-export const CAMPUS_SKYLINE = buildSkyline();
+export const CAMPUS_NEIGHBORHOOD = buildNeighborhood();
 
-export interface CampusHill {
-  x: number;
-  z: number;
-  radius: number;
-  height: number;
-}
-
-export const CAMPUS_HILLS: CampusHill[] = [
-  { x: -250, z: -70, radius: 70, height: 34 },
-  { x: 70, z: -270, radius: 90, height: 42 },
-  { x: 260, z: 45, radius: 76, height: 30 },
-  { x: -45, z: 280, radius: 84, height: 26 }
+/** 庭院与西路上空的架空线（实拍可见）。 */
+export const CAMPUS_WIRES: { from: Vec3; to: Vec3 }[] = [
+  { from: [WEST_WALK_X, 10.5, -52], to: [WEST_WALL_X + 4, 10.2, -20] },
+  { from: [WEST_WALK_X, 11.4, -52.4], to: [WEST_WALL_X + 4, 11.0, -20.4] },
+  { from: [-70, 11.0, 18], to: [-26, 10.6, 26] }
 ];
-
-export interface CampusCloud {
-  x: number;
-  y: number;
-  z: number;
-  scale: number;
-}
-
-function buildClouds(): CampusCloud[] {
-  const random = makeRandom(0xc10d5);
-  return Array.from({ length: 12 }, () => ({
-    x: (random() - 0.5) * 260,
-    y: 44 + random() * 12,
-    z: (random() - 0.5) * 230,
-    scale: 6 + random() * 8
-  }));
-}
-
-export const CAMPUS_CLOUDS = buildClouds();

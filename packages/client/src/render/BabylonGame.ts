@@ -4,6 +4,7 @@ import {
   CLASSROOM_ROOM,
   PLAYER_COLORS,
   TICK_RATE,
+  WINDOW_OPENING,
   clamp,
   forwardFromRotation,
   getPlane,
@@ -109,8 +110,8 @@ export class BabylonGame {
     applyDaylight(scene);
     this.camera = new FreeCamera('game-camera', new Vector3(0, 5, 14), this.scene);
     this.camera.fov = 68 * Math.PI / 180;
-    this.camera.minZ = 0.1;
-    this.camera.maxZ = 600;
+    this.camera.minZ = 0.25;
+    this.camera.maxZ = 400;
     this.scene.activeCamera = this.camera;
     this.effects = new Effects(assets);
     this.input = new InputSystem(canvas);
@@ -175,7 +176,6 @@ export class BabylonGame {
     this.syncPlanes(dt);
     this.effects.update(dt);
     this.updateCamera(dt);
-    this.scene.render();
 
     this.hudAccumulator += dt;
     if (this.hudAccumulator >= 0.1) {
@@ -223,20 +223,23 @@ export class BabylonGame {
     const state = local.state;
     const forward = forwardFromRotation(state.rotation);
     const [room] = [CLASSROOM_ROOM];
-    const indoor = state.position[0] > room.min[0] && state.position[0] < room.max[0] &&
+    // 机身完全越过南立面起飞窗后再切到室外追尾距离，避免插值扫过窗框
+    const insideRoom = state.position[0] > room.min[0] && state.position[0] < room.max[0] &&
       state.position[1] > room.min[1] && state.position[1] < room.max[1] &&
       state.position[2] > room.min[2] && state.position[2] < room.max[2];
-    const distance = indoor ? 2.6 : 4.2;
-    const lift = indoor ? 1.2 : 1.7;
+    const clearedWindow = state.position[2] > WINDOW_OPENING.zMax + 0.8;
+    const outdoor = clearedWindow && !insideRoom;
+    const distance = outdoor ? 4.2 : 2.6;
+    const lift = outdoor ? 1.7 : 1.2;
     let desired = new Vector3(
       clamp(state.position[0] - forward[0] * distance, -CAMPUS.width / 2 + 1, CAMPUS.width / 2 - 1),
       clamp(state.position[1] - forward[1] * distance + lift, 1, CAMPUS.height - 1),
       clamp(state.position[2] - forward[2] * distance, -CAMPUS.depth / 2 + 1, CAMPUS.depth / 2 - 1)
     );
-    if (indoor) {
+    if (!clearedWindow && (insideRoom || desired.z < WINDOW_OPENING.zMax)) {
       desired.x = clamp(desired.x, room.min[0] + 0.6, room.max[0] - 0.6);
       desired.y = clamp(desired.y, room.min[1] + 0.6, room.max[1] - 0.55);
-      desired.z = clamp(desired.z, room.min[2] + 0.6, room.max[2] - 0.6);
+      desired.z = clamp(desired.z, room.min[2] + 0.6, room.max[2] - 0.95);
     }
     const look = new Vector3(
       state.position[0] + forward[0] * 6,
@@ -246,6 +249,9 @@ export class BabylonGame {
     const resolved = this.resolveCamera(state.position, desired);
     const follow = 1 - Math.exp(-dt * 20);
     Vector3.LerpToRef(this.camera.position, resolved, follow, this.camera.position);
+    // 平滑插值后再约束一次，防止相机扫过墙体或窗框
+    const constrained = this.resolveCamera(state.position, this.camera.position);
+    this.camera.position.copyFrom(constrained);
     if (this.cameraLookTarget.lengthSquared() === 0) {
       this.cameraLookTarget.copyFrom(look);
     } else {
@@ -266,7 +272,8 @@ export class BabylonGame {
       if (hit !== null && hit < nearest) nearest = hit;
     }
     if (nearest >= distance) return desired;
-    const scale = Math.min(1, Math.max(0.25, nearest - CAMERA_RADIUS) / distance);
+    // 相机与机体至少保留 0.9 m，避免拉近后穿入机翼/尾翼
+    const scale = Math.min(1, Math.max(0.9, nearest - CAMERA_RADIUS) / distance);
     return new Vector3(origin[0] + dx * scale, origin[1] + dy * scale, origin[2] + dz * scale);
   }
 

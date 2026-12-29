@@ -148,7 +148,7 @@ export class Hud {
     this.scoreText.text = `${hud.score} 分`;
 
     if (hud.parked) {
-      this.hintText.text = '按 W 从课桌起飞 · 爬升穿过东墙开窗飞向操场';
+      this.hintText.text = '按 W 从课桌起飞 · 爬升穿过南墙开窗飞向操场';
     } else if (!hud.alive) {
       this.hintText.text = `被击坠，${hud.respawnIn.toFixed(1)} 秒后在课桌复活`;
     } else {

@@ -72,20 +72,17 @@ export class LobbyScene {
     }
   }
 
-  start(render: () => void): void {
+  start(): void {
     if (this.running) return;
     this.running = true;
     this.lastFrame = performance.now();
-    if (this.reducedMotion) {
-      render();
-      return;
-    }
-    this.frameId = requestAnimationFrame((now) => this.animate(now, render));
+    if (this.reducedMotion) return;
+    this.frameId = requestAnimationFrame((now) => this.animate(now));
   }
 
-  private animate(nowMs: number, render: () => void): void {
+  private animate(nowMs: number): void {
     if (!this.running) return;
-    this.frameId = requestAnimationFrame((next) => this.animate(next, render));
+    this.frameId = requestAnimationFrame((next) => this.animate(next));
     if (!this.visible) return;
     const dt = Math.min((nowMs - this.lastFrame) / 1000, 0.05);
     this.lastFrame = nowMs;
@@ -97,7 +94,6 @@ export class LobbyScene {
       this.positionCamera(this.elapsed);
       this.updatePatrols(dt);
     }
-    render();
   }
 
   private positionCamera(elapsed: number): void {

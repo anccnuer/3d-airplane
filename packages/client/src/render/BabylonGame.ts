@@ -45,6 +45,8 @@ export interface BabylonGameCallbacks {
 }
 
 const CAMERA_RADIUS = 0.35;
+/** 仅跟随少量滚转，地平线基本保持水平，便于直观掌控飞行姿态。 */
+const CHASE_BANK_FACTOR = 0.18;
 
 interface PlaneView {
   instance: PlaneInstance;
@@ -85,7 +87,6 @@ function rayAabbDistance(origin: Vec3, target: Vector3, box: Aabb): number | nul
 export class BabylonGame {
   private readonly scene: Scene;
   private readonly camera: FreeCamera;
-  private readonly cameraLookTarget = new Vector3();
   private readonly input: InputSystem;
   private readonly renderState = new RenderStateSystem();
   private readonly effects: Effects;
@@ -99,6 +100,7 @@ export class BabylonGame {
   private inputAccumulator = 0;
   private inputTick = 0;
   private lastLocalState: PlayerState | null = null;
+  private readonly cameraLookTarget = new Vector3();
 
   constructor(
     canvas: HTMLCanvasElement,
@@ -110,7 +112,7 @@ export class BabylonGame {
     applyDaylight(scene);
     this.camera = new FreeCamera('game-camera', new Vector3(0, 5, 14), this.scene);
     this.camera.fov = 68 * Math.PI / 180;
-    this.camera.minZ = 0.25;
+    this.camera.minZ = 0.05;
     this.camera.maxZ = 400;
     this.scene.activeCamera = this.camera;
     this.effects = new Effects(assets);
@@ -217,6 +219,7 @@ export class BabylonGame {
     }
   }
 
+  /** 追尾视角：相机位于机尾后上方，朝机头前方看，兼顾完整机身与开阔视野。 */
   private updateCamera(dt: number): void {
     const local = this.planes.get(this.localId) ?? this.planes.values().next().value as PlaneView | undefined;
     if (!local) return;
@@ -231,7 +234,7 @@ export class BabylonGame {
     const outdoor = clearedWindow && !insideRoom;
     const distance = outdoor ? 4.2 : 2.6;
     const lift = outdoor ? 1.7 : 1.2;
-    let desired = new Vector3(
+    const desired = new Vector3(
       clamp(state.position[0] - forward[0] * distance, -CAMPUS.width / 2 + 1, CAMPUS.width / 2 - 1),
       clamp(state.position[1] - forward[1] * distance + lift, 1, CAMPUS.height - 1),
       clamp(state.position[2] - forward[2] * distance, -CAMPUS.depth / 2 + 1, CAMPUS.depth / 2 - 1)
@@ -258,6 +261,7 @@ export class BabylonGame {
       Vector3.LerpToRef(this.cameraLookTarget, look, follow, this.cameraLookTarget);
     }
     this.camera.setTarget(this.cameraLookTarget);
+    this.camera.rotation.z = state.rotation[2] * CHASE_BANK_FACTOR;
   }
 
   private resolveCamera(origin: Vec3, desired: Vector3): Vector3 {
@@ -308,6 +312,6 @@ export class BabylonGame {
     for (const view of this.planes.values()) view.instance.dispose();
     this.planes.clear();
     this.effects.dispose();
-    this.scene.dispose();
+    this.camera.dispose();
   }
 }

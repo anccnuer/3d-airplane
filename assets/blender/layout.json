@@ -1038,20 +1038,44 @@
   "entrances": [
     {
       "buildingId": "teaching-north",
+      "side": "west",
+      "offset": 0,
+      "canopy": true,
+      "steps": 2,
+      "width": 2.6
+    },
+    {
+      "buildingId": "teaching-north",
       "side": "east",
       "offset": 0,
       "number": "3",
       "canopy": true,
       "steps": 2,
-      "width": 2.4
+      "width": 2.6
+    },
+    {
+      "buildingId": "teaching-north",
+      "side": "south",
+      "offset": 0,
+      "canopy": true,
+      "steps": 2,
+      "width": 2.8
     },
     {
       "buildingId": "teaching-west",
       "side": "west",
-      "offset": -8,
+      "offset": 0,
       "number": "1",
       "canopy": true,
       "steps": 3,
+      "width": 2.6
+    },
+    {
+      "buildingId": "teaching-west",
+      "side": "east",
+      "offset": 0,
+      "canopy": true,
+      "steps": 2,
       "width": 2.4
     },
     {
@@ -1061,6 +1085,22 @@
       "canopy": true,
       "steps": 2,
       "width": 2.2
+    },
+    {
+      "buildingId": "office",
+      "side": "west",
+      "offset": 0,
+      "canopy": true,
+      "steps": 2,
+      "width": 2.6
+    },
+    {
+      "buildingId": "office",
+      "side": "east",
+      "offset": 0,
+      "canopy": true,
+      "steps": 2,
+      "width": 2.4
     },
     {
       "buildingId": "office",
@@ -1126,7 +1166,7 @@
       "buildingId": "office",
       "side": "west",
       "offset": 0,
-      "y": 7.2,
+      "y": 7.8,
       "lines": [
         "品正",
         "学实",
@@ -1308,13 +1348,13 @@
     {
       "kind": "booth",
       "x": -28.169999999999998,
-      "z": 17.55,
+      "z": 19.89,
       "rotationY": 0
     },
     {
       "kind": "mailbox",
       "x": -26.009999999999998,
-      "z": 14.85,
+      "z": 9.45,
       "rotationY": 0
     },
     {

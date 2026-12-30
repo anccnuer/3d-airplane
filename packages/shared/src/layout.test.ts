@@ -248,6 +248,25 @@ test('main teaching wings are three stories and keep the second-floor exit windo
   }
 });
 
+test('six floor-plan circled doors exist at the main complex facade centers', () => {
+  const expected: [string, string][] = [
+    ['teaching-north', 'west'],
+    ['teaching-north', 'east'],
+    ['teaching-west', 'west'],
+    ['teaching-west', 'east'],
+    ['office', 'west'],
+    ['office', 'east']
+  ];
+  for (const [buildingId, side] of expected) {
+    const door = CAMPUS_ENTRANCES.find((entry) =>
+      entry.buildingId === buildingId && entry.side === side);
+    assert.ok(door, `missing floor-plan door on ${buildingId} ${side} facade`);
+    assert.ok(Math.abs(door.offset) <= 0.5,
+      `${buildingId} ${side} door should be centered on the circled facade`);
+    assert.ok((door.width ?? 2.2) >= 2.2);
+  }
+});
+
 test('video details and urban neighborhood are exported', () => {
   assert.ok(CAMPUS_ENTRANCES.length >= 8);
   assert.ok(CAMPUS_MOTTO_SIGNS.some((sign) => sign.lines.join('') === '品正学实体健志高'));

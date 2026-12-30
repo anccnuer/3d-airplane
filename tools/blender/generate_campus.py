@@ -385,6 +385,26 @@ def create_building(building, col, mats, font, layout, cavity=None):
         return any(door['side'] == side and abs(door['offset'] - offset) < dw / 2 + pad
                    for door in door_specs for dw in [door_width(side)])
 
+    def door_gaps(side, pad=0.4):
+        """立面门洞区间（沿立面相对中心），供勒脚、雨水管和栅栏横杆避让。"""
+        intervals = []
+        for entrance in entrances:
+            if entrance['side'] == side:
+                half = (entrance.get('width') or 2.2) / 2 + pad
+                intervals.append((entrance['offset'] - half, entrance['offset'] + half))
+        for door in door_specs:
+            if door['side'] == side and not blocked_by_stair(side, door['offset'], pad=0.0):
+                half = door_width(side) / 2 + pad
+                intervals.append((door['offset'] - half, door['offset'] + half))
+        intervals.sort()
+        merged = []
+        for start, end in intervals:
+            if merged and start <= merged[-1][1]:
+                merged[-1] = (merged[-1][0], max(merged[-1][1], end))
+            else:
+                merged.append((start, end))
+        return merged
+
     def add_facade(side, x, z, length, along_x, sign):
         if side in attached:
             return
@@ -405,21 +425,31 @@ def create_building(building, col, mats, font, layout, cavity=None):
         if bid == 'toilet' and side == 'west':
             return
 
-        # 勒脚、楼层水平分缝与白色檐下横线
-        box_at(tag + '_Plinth', 0, 0.22, 0.05, (length + 0.1, 0.44, 0.12), mats['concrete'])
+        # 勒脚在门洞处断开，避免横穿门口；楼层水平分缝与檐下横线保持完整
+        plinth_cursor = -length / 2
+        plinth_idx = 0
+        for gap_start, gap_end in door_gaps(side, pad=0.35) + [(length / 2, length / 2)]:
+            if gap_start > plinth_cursor + 0.05:
+                box_at(tag + '_Plinth_%d' % plinth_idx, (plinth_cursor + gap_start) / 2, 0.22, 0.05,
+                       (gap_start - plinth_cursor, 0.44, 0.12), mats['concrete'])
+                plinth_idx += 1
+            plinth_cursor = max(plinth_cursor, gap_end)
         for floor in range(1, floors):
             box_at(tag + '_Seam_%d' % floor, 0, floor_height * floor, 0.035,
                    (length + 0.05, 0.055, 0.08), roof_mat)
         if annex:
             box_at(tag + '_TrimLow', 0, 0.62, 0.05, (length + 0.1, 0.14, 0.12), cornice_mat)
             box_at(tag + '_TrimHigh', 0, height - 0.6, 0.05, (length + 0.1, 0.16, 0.12), cornice_mat)
-        # 每隔一段距离一根白色落水管与墙脚小方通风口
-        for idx in range(1, max(2, int(length / 10))):
-            off = -length / 2 + idx * (length / max(2, int(length / 10)))
-            box_at(tag + '_Pipe_%d' % idx, off, height / 2, 0.14,
-                   (0.14, height - 0.3, 0.14), cornice_mat)
-            box_at(tag + '_Vent_%d' % idx, off + 0.55, 0.85, 0.06,
-                   (0.55, 0.36, 0.1), mats['metal'])
+        # 每隔一段距离一根白色落水管与墙脚小方通风口（避开门口）
+        pipe_count = max(2, int(length / 10))
+        for idx in range(1, pipe_count):
+            off = -length / 2 + idx * (length / pipe_count)
+            if not near_door(side, off, 0.6):
+                box_at(tag + '_Pipe_%d' % idx, off, height / 2, 0.14,
+                       (0.14, height - 0.3, 0.14), cornice_mat)
+            if not near_door(side, off + 0.55, 0.6):
+                box_at(tag + '_Vent_%d' % idx, off + 0.55, 0.85, 0.06,
+                       (0.55, 0.36, 0.1), mats['metal'])
 
         for column in range(columns):
             offset = -length / 2 + ((column + 0.5) / columns) * length
@@ -532,41 +562,68 @@ def create_building(building, col, mats, font, layout, cavity=None):
             C.add_box('Bld_%s_StairWin_%d_%d' % (bid, idx, floor),
                       (ox + nx * 0.09, wy, oz + nz * 0.09), glass_size, window_glass, col)
 
-    # 入口：深蓝双开门 + 白色平雨棚 + 台阶 + 门牌号 + 无障碍坡道
+    # 入口：内凹门洞 + 深蓝双开门（带亮窗/把手）+ 白色门套雨棚 + 台阶 + 门牌号
     for index, entrance in enumerate(entrances):
         side = entrance['side']
+        along_x = side in ('north', 'south')
+        tx, tz = (1.0, 0.0) if along_x else (0.0, 1.0)
         dw = entrance.get('width') or door_width(side)
-        dh = min(2.8, max(2.1, floor_height * 0.68)) if not annex else 2.3
+        dh = min(3.0, max(2.35, floor_height * 0.72)) if not annex else 2.35
         stair = next((s for s in stairwells
                       if s['side'] == side and
                       abs(s['offset'] - entrance['offset']) < s['width'] / 2 + 0.5), None)
-        door_out = stair['protrusion'] + 0.16 if stair is not None else 0.16
+        door_out = stair['protrusion'] + 0.16 if stair is not None else 0.14
         (dx, dz), normal = facade_anchor(building, side, entrance['offset'], door_out)
         nx, _, nz = normal
-        size = (dw, dh, 0.3) if side in ('north', 'south') else (0.3, dh, dw)
-        C.add_box('Bld_%s_Door_%d' % (bid, index), (dx, dh / 2, dz), size, door_mat, col)
-        # 白色门框与中缝
-        frame_size = (dw + 0.3, dh + 0.2, 0.1) if side in ('north', 'south') else (0.1, dh + 0.2, dw + 0.3)
-        C.add_box('Bld_%s_DoorFrame_%d' % (bid, index), (dx - nx * 0.12, dh / 2, dz - nz * 0.12),
-                  frame_size, window_band, col)
+
+        def door_box(name, along, y, out, size, material):
+            px, pz = dx + tx * along + nx * out, dz + tz * along + nz * out
+            if not along_x:
+                size = (size[2], size[1], size[0])
+            C.add_box(name, (px, y, pz), size, material, col)
+
+        # 深色门洞阴影底板，让门体相对墙面形成内凹层次
+        door_box('Bld_%s_DoorRecess_%d' % (bid, index), 0, dh / 2, door_out - 0.08,
+                 (dw + 0.12, dh + 0.08, 0.12), mats['metal'])
+        leaf_h = dh - 0.38
+        leaf_w = dw / 2 - 0.05
+        for leaf_sign in (-1, 1):
+            tag = 'Bld_%s_DoorLeaf_%d_%d' % (bid, index, leaf_sign)
+            door_box(tag, leaf_sign * dw / 4, leaf_h / 2, door_out,
+                     (leaf_w, leaf_h, 0.14), door_mat)
+            door_box(tag + '_Glass', leaf_sign * dw / 4, leaf_h - 0.52, door_out + 0.08,
+                     (leaf_w - 0.28, 0.62, 0.04), window_glass)
+            door_box(tag + '_Handle', leaf_sign * 0.15, 1.05, door_out + 0.11,
+                     (0.05, 0.34, 0.06), mats['silver'])
+        # 门楣亮窗与白色门套（左右门柱 + 上过梁）
+        door_box('Bld_%s_DoorTransom_%d' % (bid, index), 0, dh - 0.19, door_out + 0.03,
+                 (dw - 0.12, 0.30, 0.08), window_glass)
+        jamb_w = 0.18
+        for jamb_sign in (-1, 1):
+            door_box('Bld_%s_DoorJamb_%d_%d' % (bid, index, jamb_sign),
+                     jamb_sign * (dw / 2 + jamb_w / 2), (dh + 0.22) / 2, door_out + 0.04,
+                     (jamb_w, dh + 0.22, 0.28), window_band)
+        door_box('Bld_%s_DoorLintel_%d' % (bid, index), 0, dh + 0.11, door_out + 0.04,
+                 (dw + 2 * jamb_w, 0.24, 0.28), window_band)
+        door_box('Bld_%s_DoorThreshold_%d' % (bid, index), 0, 0.08, door_out + 0.16,
+                 (dw + 0.5, 0.14, 0.42), mats['steps'])
         if entrance.get('canopy'):
-            cx2, cz2 = dx + nx * 0.55, dz + nz * 0.55
-            canopy_size = (dw + 1.2, 0.22, 1.2) if side in ('north', 'south') else (1.2, 0.22, dw + 1.2)
-            C.add_box('Bld_%s_Canopy_%d' % (bid, index), (cx2, dh + 0.3, cz2),
-                      canopy_size, cornice_mat, col)
+            door_box('Bld_%s_Canopy_%d' % (bid, index), 0, dh + 0.44, door_out + 0.68,
+                     (dw + 1.4, 0.22, 1.42), cornice_mat)
+            for bracket_sign in (-1, 1):
+                door_box('Bld_%s_CanopyBracket_%d_%d' % (bid, index, bracket_sign),
+                         bracket_sign * (dw / 2 + 0.45), dh + 0.2, door_out + 0.35,
+                         (0.12, 0.44, 0.74), mats['concrete'])
         # 台阶
         step_count = entrance.get('steps') or 2
         for step in range(step_count):
-            out = 0.35 + step * 0.42
-            sx, sz = dx + nx * out, dz + nz * out
-            step_size = (dw + 0.9, 0.16, 0.45) if side in ('north', 'south') else (0.45, 0.16, dw + 0.9)
-            C.add_box('Bld_%s_Step_%d_%d' % (bid, index, step),
-                      (sx, 0.24 - step * 0.08, sz), step_size, mats['steps'], col)
+            out = door_out + 0.42 + step * 0.42
+            door_box('Bld_%s_Step_%d_%d' % (bid, index, step), 0,
+                     0.24 - step * 0.08, out,
+                     (dw + 0.9, 0.16, 0.45), mats['steps'])
         if entrance.get('number'):
-            if side in ('east', 'west'):
-                plaque_pos = (dx + nx * 0.2, dh + 0.85, dz + nz * 0.2 + dw / 2 + 0.9)
-            else:
-                plaque_pos = (dx + nx * 0.2 + dw / 2 + 0.9, dh + 0.85, dz + nz * 0.2)
+            plaque_pos = (dx + nx * 0.2 + tx * (dw / 2 + 0.95), dh + 0.85,
+                          dz + nz * 0.2 + tz * (dw / 2 + 0.95))
             C.add_text_plaque('Bld_%s_DoorNo_%d' % (bid, index), entrance['number'],
                               plaque_pos, normal, 0.9, 0.65,
                               mats['sign_board'], mats['sign_ink'], col, font=font,
@@ -574,8 +631,8 @@ def create_building(building, col, mats, font, layout, cavity=None):
         if entrance.get('ramp'):
             # 不锈钢扶手坡道
             for side_sign in (-1, 1):
-                rx = dx + nx * 1.4 + (0 if side in ('north', 'south') else side_sign * dw / 2)
-                rz = dz + nz * 1.4 + (side_sign * dw / 2 if side in ('north', 'south') else 0)
+                rx = dx + nx * 1.4 + tx * side_sign * dw / 2
+                rz = dz + nz * 1.4 + tz * side_sign * dw / 2
                 C.add_box('Bld_%s_Ramp_%d_%d' % (bid, index, side_sign),
                           (rx, 0.55, rz), (0.08, 0.9, 0.08), mats['silver'], col)
 
@@ -681,22 +738,33 @@ def add_picket_beds(layout, mats, col):
             if length < 6:
                 continue
             along_x = side in ('north', 'south')
+            gaps = []
+            for e in entrances:
+                if e['buildingId'] == bid and e['side'] == side:
+                    half = (e.get('width') or 2.2) / 2 + 1.0
+                    gaps.append((e['offset'] - half, e['offset'] + half))
+            for door in building.get('doors') or []:
+                if door['side'] == side:
+                    gaps.append((door['offset'] - 2.0, door['offset'] + 2.0))
+            if bid == 'teaching-west' and side == 'south':
+                cx = (building['minX'] + building['maxX']) / 2
+                win_off = exit_window['x'] - cx
+                gaps.append((win_off - 2.2, win_off + 2.2))
+            gaps.sort()
+            merged = []
+            for start, end in gaps:
+                if merged and start <= merged[-1][1]:
+                    merged[-1] = (merged[-1][0], max(merged[-1][1], end))
+                else:
+                    merged.append((start, end))
             count = max(3, int(length / 0.75))
             for idx in range(count):
                 offset = -length / 2 + (idx + 0.5) * (length / count)
+                if any(start <= offset <= end for start, end in merged):
+                    continue
                 (px, pz), normal = facade_anchor(building, side, offset, 0.78)
-                if any(e['buildingId'] == bid and e['side'] == side and
-                       abs(e['offset'] - offset) < (e.get('width') or 2.2) / 2 + 1.0
-                       for e in entrances):
-                    continue
-                if (bid == 'teaching-west' and side == 'south' and
-                        abs(px - exit_window['x']) < 2.2):
-                    continue
                 tag = 'Prop_Picket_%s_%s_%d' % (bid, side, idx)
-                if along_x:
-                    C.add_box(tag, (px, 0.3, pz), (0.08, 0.6, 0.08), mats['picket'], col)
-                else:
-                    C.add_box(tag, (px, 0.3, pz), (0.08, 0.6, 0.08), mats['picket'], col)
+                C.add_box(tag, (px, 0.3, pz), (0.08, 0.6, 0.08), mats['picket'], col)
                 # 栅栏内侧低矮绿篱与残雪
                 bx, bz = px - normal[0] * 0.28, pz - normal[2] * 0.28
                 if idx % 2 == 0:
@@ -705,11 +773,21 @@ def add_picket_beds(layout, mats, col):
                 if idx % 5 == 0:
                     C.add_box('Prop_Snow_%s_%s_%d' % (bid, side, idx),
                               (bx, 0.06, bz), (0.8, 0.1, 0.65), mats['snow'], col)
-            # 栅栏横杆
-            (px, pz), _ = facade_anchor(building, side, 0, 0.78)
-            rail_size = (length, 0.06, 0.05) if along_x else (0.05, 0.06, length)
-            C.add_box('Prop_PicketRail_%s_%s' % (bid, side),
-                      (px, 0.48, pz), rail_size, mats['picket'], col)
+            # 栅栏横杆按门洞与起飞窗分段，避免横穿入口
+            rail_cursor = -length / 2
+            rail_idx = 0
+            for gap_start, gap_end in merged + [(length / 2, length / 2)]:
+                seg_start = max(rail_cursor, -length / 2)
+                seg_end = min(gap_start, length / 2)
+                if seg_end - seg_start > 0.3:
+                    (px, pz), _ = facade_anchor(building, side,
+                                                (seg_start + seg_end) / 2, 0.78)
+                    rail_size = ((seg_end - seg_start, 0.06, 0.05) if along_x
+                                 else (0.05, 0.06, seg_end - seg_start))
+                    C.add_box('Prop_PicketRail_%s_%s_%d' % (bid, side, rail_idx),
+                              (px, 0.48, pz), rail_size, mats['picket'], col)
+                    rail_idx += 1
+                rail_cursor = max(rail_cursor, gap_end)
 
 
 def add_wall_art(layout, mats, col, font):

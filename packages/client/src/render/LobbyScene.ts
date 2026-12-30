@@ -128,5 +128,6 @@ export class LobbyScene {
     this.patrols.length = 0;
     this.preview?.dispose();
     this.preview = null;
+    this.camera.dispose();
   }
 }

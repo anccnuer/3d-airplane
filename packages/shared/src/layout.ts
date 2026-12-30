@@ -540,9 +540,15 @@ export interface CampusEntrance {
 
 /** 与立面白窗带避让的门位；教学西楼南立面正中（x=-45.63）为起飞窗，禁止设门。 */
 export const CAMPUS_ENTRANCES: CampusEntrance[] = [
-  { buildingId: 'teaching-north', side: 'east', offset: 0, number: '3', canopy: true, steps: 2, width: 2.4 },
-  { buildingId: 'teaching-west', side: 'west', offset: -8, number: '1', canopy: true, steps: 3, width: 2.4 },
+  // 平面图红圈标注的六个门位：主楼东西立面及庭院、办公楼两侧立面正中
+  { buildingId: 'teaching-north', side: 'west', offset: 0, canopy: true, steps: 2, width: 2.6 },
+  { buildingId: 'teaching-north', side: 'east', offset: 0, number: '3', canopy: true, steps: 2, width: 2.6 },
+  { buildingId: 'teaching-north', side: 'south', offset: 0, canopy: true, steps: 2, width: 2.8 },
+  { buildingId: 'teaching-west', side: 'west', offset: 0, number: '1', canopy: true, steps: 3, width: 2.6 },
+  { buildingId: 'teaching-west', side: 'east', offset: 0, canopy: true, steps: 2, width: 2.4 },
   { buildingId: 'teaching-west', side: 'south', offset: 12, canopy: true, steps: 2, width: 2.2 },
+  { buildingId: 'office', side: 'west', offset: 0, canopy: true, steps: 2, width: 2.6 },
+  { buildingId: 'office', side: 'east', offset: 0, canopy: true, steps: 2, width: 2.4 },
   { buildingId: 'office', side: 'south', offset: 0, number: '2', canopy: true, steps: 3, ramp: true, width: 2.8 },
   { buildingId: 'north-small', side: 'west', offset: 0, canopy: true, steps: 2, width: 2.0 },
   { buildingId: 'north-small', side: 'east', offset: -4.3, canopy: true, steps: 2, width: 2.0 },
@@ -565,7 +571,7 @@ export interface CampusMottoSign {
 
 /** 金色竖排校训与蓝色个性标语（实拍墙面）。 */
 export const CAMPUS_MOTTO_SIGNS: CampusMottoSign[] = [
-  { buildingId: 'office', side: 'west', offset: 0, y: 7.2, lines: ['品正', '学实', '体健', '志高'], color: 'gold', charHeight: 1.25, emblem: 'leaf' },
+  { buildingId: 'office', side: 'west', offset: 0, y: 7.8, lines: ['品正', '学实', '体健', '志高'], color: 'gold', charHeight: 1.25, emblem: 'leaf' },
   { buildingId: 'teaching-west', side: 'west', offset: 8, y: 7.0, lines: ['品正', '学实', '体健', '志高'], color: 'gold', charHeight: 1.2, emblem: 'leaf' },
   { buildingId: 'teaching-north', side: 'east', offset: -7, y: 7.0, lines: ['勤奋', '团结', '诚实', '勇敢'], color: 'gold', charHeight: 1.15 },
   { buildingId: 'wisdom', side: 'north', offset: 0, y: 7.0, lines: ['保护', '个性', '尊重', '个性'], color: 'blue', charHeight: 1.1, emblem: 'sun' }
@@ -609,8 +615,8 @@ export const CAMPUS_PROPS: CampusProp[] = [
   { kind: 'led', ...pxToWorld(446, 760), rotationY: -Math.PI / 2, width: 4.0, height: 2.6 },
   { kind: 'notice', ...pxToWorld(490, 770), rotationY: 0, width: 2.6, height: 1.6 },
   { kind: 'notice', ...pxToWorld(240, 795), rotationY: 0, width: 2.4, height: 1.4 },
-  { kind: 'booth', ...pxToWorld(470, 825), rotationY: 0 },
-  { kind: 'mailbox', ...pxToWorld(482, 810), rotationY: 0 },
+  { kind: 'booth', ...pxToWorld(470, 838), rotationY: 0 },
+  { kind: 'mailbox', ...pxToWorld(482, 780), rotationY: 0 },
   { kind: 'bin', ...pxToWorld(460, 785) },
   { kind: 'bin', ...pxToWorld(486, 785) },
   { kind: 'bin', ...pxToWorld(214, 600) },

@@ -109,4 +109,17 @@ export const SPAWN_ROTATIONS: Vec3[] = SPAWN_POINTS.map(([x, , z]) => [
 ]);
 export const SPAWN_ROTATION: Vec3 = SPAWN_ROTATIONS[0];
 
+/** 室外重生点：操场南北两端与教学楼南侧篮球场上空，机头指向校园中心。 */
+export const AIR_SPAWN_POINTS: Vec3[] = [
+  [51.39, 30, 49.05],
+  [51.39, 30, -76.95],
+  [-11.97, 26, 40.05],
+  [9.63, 26, 40.05]
+];
+export const AIR_SPAWN_ROTATIONS: Vec3[] = AIR_SPAWN_POINTS.map(([x, , z]) => [
+  Math.atan2(-x, -z),
+  0,
+  0
+]);
+
 export const PLAYER_COLORS = ['#22D3EE', '#F59E0B', '#A78BFA', '#34D399'];

@@ -101,3 +101,9 @@ input:focus { border-color: var(--cyan); }
   .overlay.hangar { flex-direction: column; align-items: stretch; }
   .hangar-left, .hangar-right { width: 100%; }
 }
+
+.overlay.pause { background: rgba(10, 14, 18, 0.55); backdrop-filter: blur(3px); }
+.overlay.pause .card { text-align: center; width: min(420px, 100%); }
+
+.standings tr.mvp td { color: #fbbf24; font-weight: 700; }
+.mvp-banner { margin: 6px 0 0; color: #fbbf24; font-size: 14px; }

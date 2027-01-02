@@ -1,6 +1,7 @@
 package protocol
 
 type Vec3 = [3]float64
+type Vec4 = [4]float64
 
 type Hello struct {
 	Type     string `json:"type"`
@@ -49,6 +50,10 @@ type SetPlane struct {
 type SetReady struct {
 	Type  string `json:"type"`
 	Ready bool   `json:"ready"`
+}
+
+type Rematch struct {
+	Type string `json:"type"`
 }
 
 type LeaveRoom struct {
@@ -126,9 +131,10 @@ type MatchStart struct {
 type PlayerState struct {
 	ID                string  `json:"id"`
 	Position          Vec3    `json:"position"`
-	Rotation          Vec3    `json:"rotation"`
+	Orientation       Vec4    `json:"orientation"`
 	Velocity          Vec3    `json:"velocity"`
 	Speed             float64 `json:"speed"`
+	Throttle          float64 `json:"throttle"`
 	HP                float64 `json:"hp"`
 	Alive             bool    `json:"alive"`
 	InvulnerableUntil int64   `json:"invulnerableUntil"`
@@ -167,13 +173,14 @@ type GameEvents struct {
 }
 
 type Standing struct {
-	ID      string `json:"id"`
-	Name    string `json:"name"`
-	PlaneID string `json:"planeId"`
-	Score   int    `json:"score"`
-	Kills   int    `json:"kills"`
-	Deaths  int    `json:"deaths"`
-	Damage  int    `json:"damage"`
+	ID         string `json:"id"`
+	Name       string `json:"name"`
+	PlaneID    string `json:"planeId"`
+	Score      int    `json:"score"`
+	Kills      int    `json:"kills"`
+	Deaths     int    `json:"deaths"`
+	Damage     int    `json:"damage"`
+	BestStreak int    `json:"bestStreak"`
 }
 
 type Result struct {

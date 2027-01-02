@@ -13,6 +13,12 @@ import (
 
 const bulletTTL = 2.2
 
+// 计分：击坠得分与连续击坠加成。
+const (
+	scoreKill    = 100
+	scoreCollide = 0
+)
+
 func (m *Manager) runActor(ctx context.Context, room *Room) {
 	ticker := time.NewTicker(time.Second / time.Duration(m.data.TickRate))
 	defer ticker.Stop()
@@ -37,21 +43,26 @@ func (m *Manager) tick(room *Room) {
 	dt := 1 / float64(m.data.TickRate)
 	room.Tick++
 
-	if room.State == "countdown" && now >= room.StartsAt {
-		room.State = "playing"
+	if room.State == StateCountdown && now >= room.StartsAt {
+		room.State = StatePlaying
 		for _, session := range room.Players {
 			m.resetPlayerLocked(session, room, now)
 		}
 		m.broadcastRoomState(room)
 	}
 
-	if room.State == "playing" {
+	if room.State == StatePlaying {
 		m.stepPlayers(room, now, dt)
 		m.stepBullets(room, now, dt)
 		m.stepRespawns(room, now)
 		if now >= room.EndsAt {
 			m.finishMatch(room)
+			return
 		}
+	}
+	// 仅在对局与倒计时中广播快照；机库/结算/结束态不产生快照。
+	if room.State != StatePlaying && room.State != StateCountdown {
+		return
 	}
 
 	snapshot := m.buildSnapshot(room, now)
@@ -98,6 +109,10 @@ func (m *Manager) stepPlayers(room *Room, now int64, dt float64) {
 		bounded := sim.ClampToWorld(session.Body.Position, m.data.PlayerRadius, m.data)
 		session.Body.Position = bounded.Position
 		hit := sim.ResolveDeskCollisions(&session.Body, m.data.PlayerRadius, m.data, m.index)
+		if hit {
+			// 擦撞实体：速度损失 + 机身受扰动（给视觉反馈，不立即扣血）
+			session.Body.Speed *= 0.9
+		}
 		if hit && now-session.LastCollisionAt > m.data.CollisionCooldownMs {
 			session.LastCollisionAt = now
 			session.HP -= m.data.CollisionDamage
@@ -115,7 +130,7 @@ func (m *Manager) stepPlayers(room *Room, now int64, dt float64) {
 			continue
 		}
 		session.LastFireAt = now
-		forward := sim.ForwardFromRotation(session.Body.Rotation)
+		forward := sim.ForwardFromQuat(session.Body.Orientation)
 		pos := sim.Add(session.Body.Position, sim.Scale(forward, 1.6))
 		room.NextEventID++
 		bullet := &Bullet{
@@ -151,8 +166,8 @@ func (m *Manager) stepBullets(room *Room, now int64, dt float64) {
 			if !target.Alive || target.ID == bullet.OwnerID || now < target.InvulnerableUntil {
 				continue
 			}
-			delta := sim.Sub(to, target.Body.Position)
-			if sim.Length(delta) > m.data.PlayerRadius+m.data.BulletRadius {
+			// 线段扫掠：子弹本 tick 走过的整段路径到目标的最近距离
+			if sim.DistancePointToSegment(target.Body.Position, from, to) > m.data.PlayerRadius+m.data.BulletRadius {
 				continue
 			}
 			damage := math.Min(target.HP, bullet.Damage)
@@ -179,6 +194,7 @@ func (m *Manager) killPlayer(room *Room, target *Session, killer *Session, now i
 	target.Alive = false
 	target.HP = 0
 	target.Deaths++
+	target.KillStreak = 0
 	target.Body.Velocity = sim.Vec3{}
 	target.Body.Speed = 0
 	target.RespawnAt = now + int64(m.data.RespawnSeconds*1000)
@@ -186,7 +202,12 @@ func (m *Manager) killPlayer(room *Room, target *Session, killer *Session, now i
 	var text *string
 	if killer != nil {
 		killer.Kills++
-		killer.Score += 1
+		killer.KillStreak++
+		if killer.KillStreak > killer.BestStreak {
+			killer.BestStreak = killer.KillStreak
+		}
+		// 连杀加成：每多一次击杀 +25
+		killer.Score += scoreKill + (killer.KillStreak-1)*25
 		message := killer.Name + " 击坠了 " + target.Name
 		text = protocol.StringPtr(message)
 	} else {
@@ -201,19 +222,22 @@ func (m *Manager) stepRespawns(room *Room, now int64) {
 		if session.Alive || now < session.RespawnAt {
 			continue
 		}
-		m.resetPlayerLocked(session, room, now)
+		m.respawnInAirLocked(session, room, now)
 		pos := session.Body.Position
 		room.emit("respawn", now, nil, protocol.StringPtr(session.ID), &pos, nil)
 	}
 }
 
 func (m *Manager) finishMatch(room *Room) {
-	room.State = "finished"
+	room.State = StateFinished
+	room.Bullets = nil
+	room.Events = nil
 	standings := make([]protocol.Standing, 0, len(room.Players))
 	for _, session := range room.Players {
 		standings = append(standings, protocol.Standing{
 			ID: session.ID, Name: session.Name, PlaneID: session.PlaneID,
 			Score: session.Score, Kills: session.Kills, Deaths: session.Deaths, Damage: session.Damage,
+			BestStreak: session.BestStreak,
 		})
 	}
 	sort.Slice(standings, func(i, j int) bool {
@@ -230,6 +254,7 @@ func (m *Manager) finishMatch(room *Room) {
 		DurationSeconds: m.data.MatchSeconds,
 	})
 	m.broadcastRoomState(room)
+	m.sendRoomListLocked()
 }
 
 func (m *Manager) buildSnapshot(room *Room, now int64) protocol.Snapshot {
@@ -238,9 +263,10 @@ func (m *Manager) buildSnapshot(room *Room, now int64) protocol.Snapshot {
 		players = append(players, protocol.PlayerState{
 			ID:                session.ID,
 			Position:          session.Body.Position,
-			Rotation:          session.Body.Rotation,
+			Orientation:       session.Body.Orientation,
 			Velocity:          session.Body.Velocity,
 			Speed:             session.Body.Speed,
+			Throttle:          session.Body.Throttle,
 			HP:                session.HP,
 			Alive:             session.Alive,
 			InvulnerableUntil: session.InvulnerableUntil,

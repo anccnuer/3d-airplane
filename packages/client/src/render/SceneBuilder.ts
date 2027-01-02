@@ -4,7 +4,9 @@ import { Vector3 } from '@babylonjs/core/Maths/math.vector';
 import { HemisphericLight } from '@babylonjs/core/Lights/hemisphericLight';
 import { DirectionalLight } from '@babylonjs/core/Lights/directionalLight';
 import { ImageProcessingConfiguration } from '@babylonjs/core/Materials/imageProcessingConfiguration';
+import { DefaultRenderingPipeline } from '@babylonjs/core/PostProcesses/RenderPipeline/Pipelines/defaultRenderingPipeline';
 import type { Engine } from '@babylonjs/core/Engines/engine';
+import type { FreeCamera } from '@babylonjs/core/Cameras/freeCamera';
 import { Assets } from './Assets';
 
 export interface WorldScene {
@@ -66,4 +68,24 @@ export function createWorldScene(engine: Engine): WorldScene {
   sun.diffuse = new Color3(1, 0.95, 0.84);
 
   return { scene, assets: new Assets(scene) };
+}
+
+/**
+ * 为对局相机附加后处理管线：Bloom（让太阳/火花/弹道发光）、FXAA 抗锯齿与轻微暗角。
+ * 每个对局相机各建一条，相机销毁时一并释放。
+ */
+export function attachPostProcess(scene: Scene, camera: FreeCamera): DefaultRenderingPipeline {
+  const pipeline = new DefaultRenderingPipeline('game-post', true, scene, [camera]);
+  pipeline.fxaaEnabled = true;
+  pipeline.bloomEnabled = true;
+  pipeline.bloomThreshold = 0.72;
+  pipeline.bloomWeight = 0.28;
+  pipeline.bloomKernel = 48;
+  pipeline.bloomScale = 0.5;
+  pipeline.imageProcessingEnabled = true;
+  pipeline.imageProcessing.vignetteEnabled = true;
+  pipeline.imageProcessing.vignetteWeight = 1.6;
+  pipeline.imageProcessing.vignetteStretch = 0.6;
+  pipeline.imageProcessing.vignetteColor = new Color4(0.05, 0.07, 0.1, 1);
+  return pipeline;
 }

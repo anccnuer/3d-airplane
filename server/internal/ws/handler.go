@@ -30,6 +30,7 @@ func (c *Conn) Send(payload []byte) error {
 	}
 }
 
+// Close 关闭发送通道并触发写循环退出；用 once 避免重复 close 造成 panic。
 func (c *Conn) Close() {
 	c.once.Do(func() { close(c.send) })
 }
@@ -105,6 +106,7 @@ func Handler(manager *rooms.Manager) http.HandlerFunc {
 				if ok {
 					session = attached
 				} else {
+					// 旧 token 已失效：回「重连失败」后客户端会改用 hello 重新建会话
 					manager.SendError(conn, "重连失败")
 				}
 			case "create_room":
@@ -132,6 +134,10 @@ func Handler(manager *rooms.Manager) http.HandlerFunc {
 			case "set_ready":
 				if session != nil {
 					manager.SetReady(session, asBool(message["ready"]))
+				}
+			case "rematch":
+				if session != nil {
+					manager.Rematch(session)
 				}
 			case "leave_room":
 				if session != nil {

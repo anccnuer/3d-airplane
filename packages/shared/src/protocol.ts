@@ -46,9 +46,11 @@ export interface RoomSummary {
 export interface PlayerState {
   id: string;
   position: Vec3;
-  rotation: Vec3;
+  /** 姿态四元数 [x, y, z, w]（右手系）。 */
+  orientation: [number, number, number, number];
   velocity: Vec3;
   speed: number;
+  throttle: number;
   hp: number;
   alive: boolean;
   invulnerableUntil: number;
@@ -83,6 +85,7 @@ export interface Standing {
   kills: number;
   deaths: number;
   damage: number;
+  bestStreak: number;
 }
 
 export interface Snapshot {
@@ -113,6 +116,7 @@ export type ClientMessage =
   | { type: 'list_rooms' }
   | { type: 'set_plane'; planeId: string }
   | { type: 'set_ready'; ready: boolean }
+  | { type: 'rematch' }
   | { type: 'leave_room' }
   | InputCommand
   | { type: 'ping'; at: number };

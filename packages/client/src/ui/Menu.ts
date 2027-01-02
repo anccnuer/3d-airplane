@@ -8,6 +8,7 @@ export interface MenuCallbacks {
   setReady: (ready: boolean) => void;
   leaveRoom: () => void;
   replay: () => void;
+  resume: () => void;
 }
 
 export type Screen = 'loading' | 'menu' | 'hangar' | 'playing' | 'result';
@@ -27,6 +28,7 @@ export class MenuUI {
   private connected = false;
   private error = '';
   private countdown = '';
+  private paused = false;
 
   constructor(root: HTMLElement, private readonly callbacks: MenuCallbacks) {
     this.root = root;
@@ -47,7 +49,7 @@ export class MenuUI {
   update(state: Partial<{
     screen: Screen; room: RoomInfo | null; rooms: RoomSummary[];
     standings: Standing[]; connected: boolean; error: string;
-    selectedPlane: string; ready: boolean; countdown: string;
+    selectedPlane: string; ready: boolean; countdown: string; paused: boolean;
   }>): void {
     Object.assign(this, state);
     if (state.selectedPlane !== undefined) this.selectedPlane = state.selectedPlane;
@@ -58,6 +60,7 @@ export class MenuUI {
     if (state.error !== undefined) this.error = state.error;
     if (state.ready !== undefined) this.ready = state.ready;
     if (state.countdown !== undefined) this.countdown = state.countdown;
+    if (state.paused !== undefined) this.paused = state.paused;
     if (state.screen !== undefined) this.screen = state.screen;
     this.render();
   }
@@ -75,7 +78,14 @@ export class MenuUI {
       if (joinCode !== undefined) this.joinCode = joinCode;
     }
     if (this.screen === 'playing') {
-      this.root.innerHTML = '';
+      if (!this.paused) {
+        this.root.innerHTML = '';
+        return;
+      }
+      if (!this.root.querySelector('.overlay.pause')) {
+        this.root.innerHTML = this.renderPause();
+      }
+      this.bind();
       return;
     }
     if (this.screen === 'loading') {
@@ -176,16 +186,34 @@ export class MenuUI {
       </div>`;
   }
 
+  private renderPause(): string {
+    return `
+      <div class="overlay pause">
+        <div class="card">
+          <h1>已暂停</h1>
+          <p class="muted">点击「继续飞行」重新锁定鼠标</p>
+          <div class="actions"><button class="btn primary" id="btn-resume">继续飞行</button></div>
+          <p class="help">Esc 暂停 · Shift 精细操控 · 鼠标方向控制机头</p>
+        </div>
+      </div>`;
+  }
+
   private renderResult(): string {
+    const mvp = this.standings[0];
     const rows = this.standings.map((row, index) => `
-      <tr><td>${index + 1}</td><td>${escape(row.name)}</td><td>${escape(row.planeId)}</td>
-      <td>${row.score}</td><td>${row.kills}</td><td>${row.deaths}</td><td>${row.damage}</td></tr>`).join('');
+      <tr class="${index === 0 ? 'mvp' : ''}"><td>${index === 0 ? '★' : index + 1}</td><td>${escape(row.name)}</td><td>${escape(row.planeId)}</td>
+      <td>${row.score}</td><td>${row.kills}</td><td>${row.bestStreak ?? 0}</td><td>${row.deaths}</td><td>${row.damage}</td></tr>`).join('');
+    const bestStreak = Math.max(0, ...this.standings.map((row) => row.bestStreak ?? 0));
+    const highlight = mvp
+      ? `<p class="mvp-banner">本场王牌：${escape(mvp.name)} · ${mvp.score} 分 · 击坠 ${mvp.kills} · 最高连杀 ${bestStreak}</p>`
+      : '';
     return `
       <div class="overlay">
         <div class="card wide">
           <h1>对战结算</h1>
+          ${highlight}
           <table class="standings">
-            <thead><tr><th>#</th><th>玩家</th><th>机型</th><th>得分</th><th>击坠</th><th>被击坠</th><th>伤害</th></tr></thead>
+            <thead><tr><th>#</th><th>玩家</th><th>机型</th><th>得分</th><th>击坠</th><th>最高连杀</th><th>被击坠</th><th>伤害</th></tr></thead>
             <tbody>${rows}</tbody>
           </table>
           <div class="actions"><button class="btn primary" id="btn-replay">再来一局</button></div>
@@ -231,6 +259,7 @@ export class MenuUI {
     this.root.querySelector('#btn-ready')?.addEventListener('click', () => this.callbacks.setReady(!this.ready));
     this.root.querySelector('#btn-leave')?.addEventListener('click', () => this.callbacks.leaveRoom());
     this.root.querySelector('#btn-replay')?.addEventListener('click', () => this.callbacks.replay());
+    this.root.querySelector('#btn-resume')?.addEventListener('click', () => this.callbacks.resume());
   }
 }
 

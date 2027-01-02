@@ -44,22 +44,29 @@ type WindowOpening struct {
 }
 
 type PlaneConfig struct {
-	ID           string  `json:"id"`
-	Name         string  `json:"name"`
-	Role         string  `json:"role"`
-	Description  string  `json:"description"`
-	Color        string  `json:"color"`
-	Model        string  `json:"model"`
-	MinSpeed     float64 `json:"minSpeed"`
-	MaxSpeed     float64 `json:"maxSpeed"`
-	Acceleration float64 `json:"acceleration"`
-	TurnRate     float64 `json:"turnRate"`
-	PitchRate    float64 `json:"pitchRate"`
-	HP           float64 `json:"hp"`
-	Damage       float64 `json:"damage"`
-	FireRate     float64 `json:"fireRate"`
-	BulletSpeed  float64 `json:"bulletSpeed"`
-	Wingspan     float64 `json:"wingspan"`
+	ID               string  `json:"id"`
+	Name             string  `json:"name"`
+	Role             string  `json:"role"`
+	Description      string  `json:"description"`
+	Color            string  `json:"color"`
+	Model            string  `json:"model"`
+	StallSpeed       float64 `json:"stallSpeed"`
+	CruiseSpeed      float64 `json:"cruiseSpeed"`
+	MaxSpeed         float64 `json:"maxSpeed"`
+	ThrottleResponse float64 `json:"throttleResponse"`
+	Thrust           float64 `json:"thrust"`
+	PitchAccel       float64 `json:"pitchAccel"`
+	PitchRate        float64 `json:"pitchRate"`
+	RollAccel        float64 `json:"rollAccel"`
+	RollRate         float64 `json:"rollRate"`
+	YawAccel         float64 `json:"yawAccel"`
+	YawRate          float64 `json:"yawRate"`
+	Inertia          float64 `json:"inertia"`
+	HP               float64 `json:"hp"`
+	Damage           float64 `json:"damage"`
+	FireRate         float64 `json:"fireRate"`
+	BulletSpeed      float64 `json:"bulletSpeed"`
+	Wingspan         float64 `json:"wingspan"`
 }
 
 type GameData struct {
@@ -81,6 +88,8 @@ type GameData struct {
 	SpawnRotations           []Vec3        `json:"spawnRotations"`
 	WindowOpening            WindowOpening `json:"windowOpening"`
 	SpawnPoints              []Vec3        `json:"spawnPoints"`
+	AirSpawnPoints           []Vec3        `json:"airSpawnPoints"`
+	AirSpawnRotations        []Vec3        `json:"airSpawnRotations"`
 	DeskColliders            []Aabb        `json:"deskColliders"`
 	SolidColliders           []Aabb        `json:"solidColliders"`
 	Planes                   []PlaneConfig `json:"planes"`
@@ -109,5 +118,9 @@ func (g GameData) PlaneByID(id string) PlaneConfig {
 	if len(g.Planes) > 0 {
 		return g.Planes[0]
 	}
-	return PlaneConfig{ID: "sparrow", HP: 80, Damage: 9, FireRate: 7, BulletSpeed: 38, MinSpeed: 5, MaxSpeed: 17}
+	return PlaneConfig{
+		ID: "sparrow", HP: 70, Damage: 8, FireRate: 8, BulletSpeed: 44,
+		StallSpeed: 5.5, CruiseSpeed: 11, MaxSpeed: 15, ThrottleResponse: 0.55, Thrust: 8.5,
+		PitchAccel: 7.5, PitchRate: 2.3, RollAccel: 12, RollRate: 4.2, YawAccel: 4.5, YawRate: 1.6, Inertia: 1.0,
+	}
 }

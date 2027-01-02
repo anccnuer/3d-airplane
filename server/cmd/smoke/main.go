@@ -24,6 +24,8 @@ type peer struct {
 	result    bool
 }
 
+// 收到除快照以外的消息类型都会记录，便于验证重赛与房间状态。
+
 func dial(addr string) (*peer, error) {
 	conn, _, err := websocket.DefaultDialer.Dial(addr, nil)
 	if err != nil {
@@ -160,4 +162,20 @@ func main() {
 	}
 	fmt.Printf("SMOKE_OK players=%s,%s room=%s snapshots=%d,%d\n",
 		first.playerID, second.playerID, first.roomCode, first.snapshots, second.snapshots)
+
+	// 重赛：结束后房间回到机库，可再次准备开局
+	if err := first.send(protocol.Rematch{Type: "rematch"}); err != nil {
+		log.Fatal(err)
+	}
+	time.Sleep(200 * time.Millisecond)
+	_ = first.send(protocol.SetReady{Type: "set_ready", Ready: true})
+	_ = second.send(protocol.SetReady{Type: "set_ready", Ready: true})
+	deadline = time.Now().Add(6 * time.Second)
+	for (!first.started || !second.started) && time.Now().Before(deadline) {
+		time.Sleep(50 * time.Millisecond)
+	}
+	if !first.started || !second.started {
+		log.Fatal("rematch failed: match did not restart")
+	}
+	fmt.Printf("SMOKE_REMATCH_OK room=%s\n", first.roomCode)
 }

@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"encoding/json"
 	"fmt"
+	"math"
 	"sort"
 	"strings"
 	"sync"
@@ -116,9 +117,8 @@ func (m *Manager) Reconnect(client Client, token string) (*Session, bool) {
 	if session == nil {
 		return nil, false
 	}
-	if session.Client != nil {
-		session.Client.Close()
-	}
+	// 不主动关闭旧连接：旧连接的 DropClient 会比对 Client 指针，
+	// 只有它仍是当前连接时才会把会话标记为离线，避免重连竞态。
 	session.Client = client
 	session.Connected = true
 	m.send(session, protocol.Welcome{
@@ -196,6 +196,9 @@ func (m *Manager) JoinRoom(session *Session, code string) error {
 	if session.RoomCode == code {
 		return nil
 	}
+	if room.State == StateFinished {
+		return fmt.Errorf("对局已结束，请等待房内玩家重赛")
+	}
 	if session.RoomCode != "" {
 		if old := m.rooms[session.RoomCode]; old != nil {
 			m.leaveRoomLocked(session, old)
@@ -234,7 +237,7 @@ func (m *Manager) SetReady(session *Session, ready bool) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	room := m.rooms[session.RoomCode]
-	if room == nil {
+	if room == nil || room.State != StateLobby {
 		return
 	}
 	session.Ready = ready
@@ -249,14 +252,43 @@ func (m *Manager) SetReady(session *Session, ready bool) {
 			allReady = false
 		}
 	}
-	if room.State == "lobby" && connected >= 2 && allReady {
+	if connected >= 2 && allReady {
 		now := nowMillis()
-		room.State = "countdown"
+		room.State = StateCountdown
 		room.StartsAt = now + 3000
 		room.EndsAt = room.StartsAt + int64(m.data.MatchSeconds)*1000
 		m.sendRoom(room, protocol.MatchStart{Type: "match_start", StartsAt: room.StartsAt, EndsAt: room.EndsAt})
 	}
 	m.broadcastRoomState(room)
+}
+
+/** 重赛：仅已结束的房间可用；重置全体玩家与计分，回到机库等待再次准备。 */
+func (m *Manager) Rematch(session *Session) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	room := m.rooms[session.RoomCode]
+	if room == nil || room.State != StateFinished {
+		return
+	}
+	room.State = StateLobby
+	room.StartsAt = 0
+	room.EndsAt = 0
+	room.Bullets = nil
+	room.Events = nil
+	for _, player := range room.Players {
+		player.Ready = false
+		player.Score = 0
+		player.Kills = 0
+		player.KillStreak = 0
+		player.BestStreak = 0
+		player.Deaths = 0
+		player.Damage = 0
+		// 新一局客户端输入序号从 1 重新开始，必须清零，否则新输入会被判为陈旧而丢弃
+		player.LastInputSeq = 0
+		m.resetPlayerLocked(player, room, 0)
+	}
+	m.broadcastRoomState(room)
+	m.sendRoomListLocked()
 }
 
 func (m *Manager) SetInput(session *Session, input protocol.InputCommand) {
@@ -278,6 +310,10 @@ func (m *Manager) SetInput(session *Session, input protocol.InputCommand) {
 func (m *Manager) ListRooms() []protocol.Room {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	return m.listRoomsLocked()
+}
+
+func (m *Manager) listRoomsLocked() []protocol.Room {
 	rooms := make([]protocol.Room, 0, len(m.rooms))
 	for _, room := range m.rooms {
 		connected := 0
@@ -294,21 +330,13 @@ func (m *Manager) ListRooms() []protocol.Room {
 	return rooms
 }
 
+/** 已结束的房间不再接受新玩家，只能由原成员重赛。 */
+func (m *Manager) joinableLocked(room *Room) bool {
+	return room.State != StateFinished && len(room.Players) < m.data.MaxPlayers
+}
+
 func (m *Manager) sendRoomListLocked() {
-	rooms := make([]protocol.Room, 0, len(m.rooms))
-	for _, room := range m.rooms {
-		connected := 0
-		for _, session := range room.Players {
-			if session.Connected {
-				connected++
-			}
-		}
-		rooms = append(rooms, protocol.Room{
-			Code: room.Code, Name: room.Name, State: room.State, PlayerCount: connected,
-		})
-	}
-	sort.Slice(rooms, func(i, j int) bool { return rooms[i].Code < rooms[j].Code })
-	payload, err := protocol.Encode(protocol.RoomList{Type: "room_list", Rooms: rooms})
+	payload, err := protocol.Encode(protocol.RoomList{Type: "room_list", Rooms: m.listRoomsLocked()})
 	if err != nil {
 		return
 	}
@@ -408,12 +436,51 @@ func (m *Manager) resetPlayerLocked(session *Session, room *Room, now int64) {
 	if index < len(m.data.SpawnRotations) {
 		rotation = m.data.SpawnRotations[index]
 	}
-	session.Body = sim.FlightBody{
-		Position: spawn,
-		Rotation: rotation,
-		Parked:   true,
-	}
+	session.Body = sim.CreateFlightBody(spawn, rotation, true)
 	session.HP = m.data.PlaneByID(session.PlaneID).HP
+	session.Alive = true
+	session.InvulnerableUntil = now + int64(m.data.SpawnInvulnerableSeconds*1000)
+	session.RespawnAt = 0
+	session.Input = protocol.InputCommand{}
+	session.LastFireAt = 0
+	session.LastCollisionAt = 0
+}
+
+// respawnInAirLocked 选取离所有存活敌人最远的室外重生点（空中巡航起飞），
+// 避免复活即被贴脸集火；无室外点时退回教室出生点。
+func (m *Manager) respawnInAirLocked(session *Session, room *Room, now int64) {
+	if len(m.data.AirSpawnPoints) == 0 {
+		m.resetPlayerLocked(session, room, now)
+		return
+	}
+	best := 0
+	bestDist := -1.0
+	for i, point := range m.data.AirSpawnPoints {
+		nearest := math.MaxFloat64
+		for _, other := range room.Players {
+			if other.ID == session.ID || !other.Alive || !other.Connected {
+				continue
+			}
+			d := sim.Length(sim.Sub(point, other.Body.Position))
+			if d < nearest {
+				nearest = d
+			}
+		}
+		if nearest > bestDist {
+			bestDist = nearest
+			best = i
+		}
+	}
+	spawn := m.data.AirSpawnPoints[best]
+	rotation := m.data.AirSpawnRotations[best%len(m.data.AirSpawnRotations)]
+	plane := m.data.PlaneByID(session.PlaneID)
+	body := sim.CreateFlightBody(spawn, rotation, false)
+	// 空中重生：以巡航速度进场，给玩家留出操控与脱离时间
+	body.Speed = plane.CruiseSpeed
+	body.Velocity = sim.Scale(sim.ForwardFromQuat(body.Orientation), plane.CruiseSpeed)
+	body.Throttle = 0.5
+	session.Body = body
+	session.HP = plane.HP
 	session.Alive = true
 	session.InvulnerableUntil = now + int64(m.data.SpawnInvulnerableSeconds*1000)
 	session.RespawnAt = 0

@@ -7,6 +7,7 @@ import { BabylonGame, type HudState } from './render/BabylonGame';
 import { NetClient, normalizeWsUrl } from './net/NetClient';
 import { MenuUI, type Screen } from './ui/Menu';
 import { Hud, type RadarDot } from './ui/Hud';
+import { audio } from './systems/Audio';
 
 const canvas = document.getElementById('babylon-canvas') as HTMLCanvasElement;
 const uiRoot = document.getElementById('ui-root') as HTMLElement;
@@ -25,6 +26,8 @@ let killFeed: string[] = [];
 let radarPlayers: RadarDot[] = [];
 let countdown = '';
 let countdownTimer: number | null = null;
+let lastCountdownSecond = -1;
+let paused = false;
 
 const menu = new MenuUI(uiRoot, {
   connect: (address) => {
@@ -57,8 +60,10 @@ const menu = new MenuUI(uiRoot, {
   },
   replay: () => {
     ready = false;
-    net.setReady(false);
-    enterHangar();
+    net.rematch();
+  },
+  resume: () => {
+    game?.inputSystem.requestLock();
   }
 });
 
@@ -75,9 +80,9 @@ function enterMenu(): void {
   stopCountdown();
   if (!lobby) {
     lobby = new LobbyScene(world.scene, world.assets);
-    lobby.setPreview(null);
-    lobby.start();
+    appEngine.setMode(lobby);
   }
+  lobby.setPreview(null);
   syncMenu();
 }
 
@@ -86,7 +91,7 @@ function enterHangar(): void {
   screen = 'hangar';
   if (!lobby) {
     lobby = new LobbyScene(world.scene, world.assets);
-    lobby.start();
+    appEngine.setMode(lobby);
   }
   lobby.setPreview(selectedPlane);
   syncMenu();
@@ -94,6 +99,8 @@ function enterHangar(): void {
 
 function enterPlaying(): void {
   stopCountdown();
+  // setMode 会 dispose 当前大厅模式，避免其继续渲染/持有资源
+  appEngine.setMode(null);
   lobby?.dispose();
   lobby = null;
   screen = 'playing';
@@ -102,22 +109,33 @@ function enterPlaying(): void {
   game = new BabylonGame(canvas, world.scene, world.assets, {
     sendInput: (input) => net.sendInput(input),
     onHud: (state: HudState) => {
-      hud?.update(state, radarPlayers, killFeed);
+      hud?.update(state, radarPlayers, killFeed, game?.targetHint() ?? null);
+      if (paused && game?.inputSystem.locked) {
+        paused = false;
+        menu.update({ paused: false });
+      }
     },
     serverNow: () => net.serverNow()
   });
   game.setRoomInfo(net.room!);
   game.setLocalPlayer(net.playerId);
-  game.start();
+  appEngine.setMode(game);
   hud = new Hud(world.scene);
+  game.inputSystem.onPause(() => {
+    // Esc 释放指针后显示「点击画面继续」提示
+    paused = true;
+    menu.update({ paused: true });
+  });
+  game.inputSystem.requestLock();
   syncMenu();
 }
 
 function stopGame(): void {
-  game?.dispose();
+  if (game) appEngine.setMode(null);
   game = null;
   hud?.dispose();
   hud = null;
+  paused = false;
 }
 
 function stopCountdown(): void {
@@ -131,6 +149,9 @@ function startCountdown(startsAt: number): void {
   countdownTimer = window.setInterval(() => {
     const left = Math.max(0, (startsAt - net.serverNow()) / 1000);
     countdown = left > 0 ? `开局倒计时 ${left.toFixed(1)} 秒` : '起飞！';
+    if (left <= 0 && lastCountdownSecond !== 0) audio.go();
+    else if (left > 0 && Math.ceil(left) !== lastCountdownSecond) audio.countdownTick();
+    lastCountdownSecond = left <= 0 ? 0 : Math.ceil(left);
     if (screen === 'hangar') menu.update({ countdown });
     if (left <= 0) stopCountdown();
   }, 100);
@@ -148,10 +169,12 @@ function handleRoomState(room: RoomInfo): void {
     if (screen !== 'hangar' && screen !== 'playing') enterHangar();
     startCountdown(room.startsAt ?? net.serverNow() + 3000);
     syncMenu();
-  } else if (room.state === 'lobby' && screen === 'result') {
-    enterHangar();
-  } else if (screen === 'menu' && room.code) {
-    enterHangar();
+  } else if (room.state === 'lobby') {
+    // 包括「重赛」后从结算页返回机库
+    if (screen !== 'hangar') enterHangar();
+    else syncMenu();
+  } else if (room.state === 'finished') {
+    // 结算画面由 result 消息驱动；若错过则保留当前画面
   } else if (screen === 'hangar') {
     syncMenu();
   }
@@ -182,9 +205,11 @@ net.on('snapshot', (snapshot) => {
   game?.applySnapshot(snapshot);
   radarPlayers = snapshot.players.map((player, index) => ({
     x: player.position[0],
+    y: player.position[1],
     z: player.position[2],
     color: ['#22D3EE', '#F59E0B', '#A78BFA', '#34D399'][index % 4],
-    alive: player.alive
+    alive: player.alive,
+    isLocal: player.id === net.playerId
   }));
 });
 net.on('game_events', ({ events }) => handleEvents(events));
@@ -194,14 +219,16 @@ net.on('result', ({ standings }: { standings: Standing[] }) => {
   screen = 'result';
   menu.update({ screen, standings, ready: false });
   lobby = new LobbyScene(world.scene, world.assets);
+  appEngine.setMode(lobby);
   lobby.setPreview(null);
-  lobby.start();
 });
 net.on('error', ({ message }) => {
   menu.update({ error: message });
 });
 
 async function boot(): Promise<void> {
+  window.addEventListener('pointerdown', () => audio.unlock(), { once: false });
+  window.addEventListener('keydown', () => audio.unlock(), { once: false });
   await world.assets.loadAll((loaded, total) => {
     menu.setLoadingProgress(`正在加载 Blender 模型… ${Math.round(loaded / total * 100)}%`);
   });

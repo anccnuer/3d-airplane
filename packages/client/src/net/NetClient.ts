@@ -34,6 +34,9 @@ export class NetClient {
   private closed = false;
   private clockOffsetMs = 0;
   private hasClock = false;
+  private reconnectDelayMs = 1200;
+  private bestRttMs = Number.POSITIVE_INFINITY;
+  private lastPingAt = 0;
 
   playerId = '';
   token = '';
@@ -84,6 +87,8 @@ export class NetClient {
     this.socket = socket;
     socket.onopen = () => {
       this.connected = true;
+      this.reconnectDelayMs = 1200;
+      this.bestRttMs = Number.POSITIVE_INFINITY;
       this.emit('status', { connected: true });
       if (this.token) {
         this.send({ type: 'reconnect', token: this.token });
@@ -110,7 +115,10 @@ export class NetClient {
       if (this.pingTimer !== null) window.clearInterval(this.pingTimer);
       this.pingTimer = null;
       if (!this.closed) {
-        this.reconnectTimer = window.setTimeout(() => this.open(), 1200);
+        // 指数退避重连（上限 15 秒），连接成功后重置
+        const delay = this.reconnectDelayMs;
+        this.reconnectDelayMs = Math.min(15000, Math.round(delay * 1.6));
+        this.reconnectTimer = window.setTimeout(() => this.open(), delay);
       }
     };
     socket.onerror = () => socket.close();
@@ -121,11 +129,11 @@ export class NetClient {
       case 'welcome':
         this.playerId = message.playerId;
         this.token = message.token;
-        localStorage.setItem(TOKEN_KEY, this.token);
+        try { localStorage.setItem(TOKEN_KEY, this.token); } catch { /* ignore */ }
         this.trackClock(message.serverTime);
         this.emit('welcome', message);
         this.send({ type: 'list_rooms' });
-        if (this.room) this.send({ type: 'join_room', name: '', code: this.room.code });
+        if (this.room) this.rejoin(this.room.code);
         break;
       case 'room_list':
         this.emit('room_list', message);
@@ -147,10 +155,31 @@ export class NetClient {
       case 'result':
         this.emit('result', message);
         break;
-      case 'pong':
-        this.trackClock(message.serverTime);
+      case 'pong': {
+        // RTT 补偿：serverTime 是服务器回复时刻，以最小 RTT 样本估计偏移
+        const now = Date.now();
+        const rtt = Math.max(0, now - message.at);
+        const offset = message.serverTime + rtt / 2 - now;
+        if (rtt <= this.bestRttMs * 1.5 || !Number.isFinite(this.bestRttMs)) {
+          this.bestRttMs = Math.min(this.bestRttMs, rtt);
+          if (!this.hasClock) {
+            this.clockOffsetMs = offset;
+            this.hasClock = true;
+          } else {
+            this.clockOffsetMs += (offset - this.clockOffsetMs) * 0.25;
+          }
+        }
+        this.lastPingAt = now;
         break;
+      }
       case 'error':
+        // 旧 token 失效（例如服务器重启）：清掉 token 并以新身份 hello，避免后续消息因无会话被忽略
+        if (message.message === '重连失败' && this.token) {
+          this.token = '';
+          try { localStorage.removeItem(TOKEN_KEY); } catch { /* ignore */ }
+          this.send({ type: 'hello', versions: [1], name: '' });
+          break;
+        }
         this.emit('error', message);
         break;
     }
@@ -164,6 +193,7 @@ export class NetClient {
       return;
     }
     this.clockOffsetMs += (observed - this.clockOffsetMs) * 0.1;
+    void this.lastPingAt;
   }
 
   serverNow(): number {
@@ -202,9 +232,19 @@ export class NetClient {
     this.send({ type: 'set_ready', ready });
   }
 
+  rematch(): void {
+    this.send({ type: 'rematch' });
+  }
+
   leaveRoom(): void {
     this.room = null;
     this.send({ type: 'leave_room' });
+  }
+
+  /** 重连后用同一房间码重新加入。 */
+  rejoin(code: string): void {
+    this.send({ type: 'join_room', name: '', code });
+    this.send({ type: 'list_rooms' });
   }
 
   sendInput(input: Omit<InputCommand, 'type'>): void {

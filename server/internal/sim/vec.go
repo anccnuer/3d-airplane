@@ -84,3 +84,15 @@ func SegmentHitsAabb(from, to Vec3, box Aabb, padding float64) bool {
 	}
 	return false
 }
+
+// DistancePointToSegment 计算点 p 到线段 from→to 的最近距离（点距，用于子弹命中判定）。
+func DistancePointToSegment(p, from, to Vec3) float64 {
+	dir := Sub(to, from)
+	lenSq := Dot(dir, dir)
+	if lenSq < 1e-12 {
+		return Length(Sub(p, from))
+	}
+	t := Clamp(Dot(Sub(p, from), dir)/lenSq, 0, 1)
+	closest := Add(from, Scale(dir, t))
+	return Length(Sub(p, closest))
+}

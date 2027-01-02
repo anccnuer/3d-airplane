@@ -1,4 +1,6 @@
 import {
+  AIR_SPAWN_POINTS,
+  AIR_SPAWN_ROTATIONS,
   BULLET_RADIUS,
   CAMPUS,
   CLASSROOM_FLOOR_Y,
@@ -67,6 +69,8 @@ export interface GameData {
     yMax: number;
   };
   spawnPoints: Vec3[];
+  airSpawnPoints: Vec3[];
+  airSpawnRotations: Vec3[];
   deskColliders: Aabb[];
   solidColliders: Aabb[];
   planes: PlaneConfig[];
@@ -93,6 +97,8 @@ export function buildGameData(): GameData {
     spawnRotations: SPAWN_ROTATIONS.map((rotation) => [...rotation]),
     windowOpening: { ...WINDOW_OPENING },
     spawnPoints: SPAWN_POINTS.map((point) => [...point]),
+    airSpawnPoints: AIR_SPAWN_POINTS.map((point) => [...point]),
+    airSpawnRotations: AIR_SPAWN_ROTATIONS.map((rotation) => [...rotation]),
     deskColliders: DESK_COLLIDERS.map((box) => ({
       min: [box.min[0] + CLASSROOM_OFFSET[0], box.min[1] + CLASSROOM_FLOOR_Y,
         box.min[2] + CLASSROOM_OFFSET[1]],

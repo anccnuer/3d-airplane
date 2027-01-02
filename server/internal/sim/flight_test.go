@@ -30,13 +30,13 @@ func TestForwardFromRotation(t *testing.T) {
 func TestParkedTakeoffAndAdvance(t *testing.T) {
 	data := loadData(t)
 	plane := data.PlaneByID(data.Planes[0].ID)
-	body := FlightBody{Position: data.SpawnPoints[0], Rotation: data.SpawnRotation, Parked: true}
+	body := CreateFlightBody(data.SpawnPoints[0], data.SpawnRotation, true)
 	AdvanceFlight(&body, InputCommand{}, plane, 1.0/60)
 	if !body.Parked || body.Speed != 0 {
 		t.Fatalf("should remain parked without throttle")
 	}
 	AdvanceFlight(&body, InputCommand{Throttle: 1}, plane, 1.0/60)
-	if body.Parked || body.Speed < plane.MinSpeed {
+	if body.Parked || body.Speed < plane.StallSpeed {
 		t.Fatalf("should take off with throttle: %+v", body)
 	}
 	start := body.Position
@@ -100,7 +100,8 @@ func TestAllSpawnsFlyStraightThroughExitWindow(t *testing.T) {
 		t.Fatalf("spawn rotations %d != spawn points %d", len(data.SpawnRotations), len(data.SpawnPoints))
 	}
 	for i, spawn := range data.SpawnPoints {
-		body := FlightBody{Position: spawn, Rotation: data.SpawnRotations[i], Speed: plane.MinSpeed}
+		body := CreateFlightBody(spawn, data.SpawnRotations[i], false)
+		body.Speed = plane.StallSpeed
 		// 只给油门、不改朝向，模拟按住 W 起飞
 		for step := 0; step < 240; step++ {
 			AdvanceFlight(&body, InputCommand{Throttle: 1}, plane, 1.0/60)
@@ -124,5 +125,36 @@ func TestDeskCollidersMatchSecondFloor(t *testing.T) {
 		if desk.Min[1] < 4.0 || desk.Max[1] > 4.0+data.World.Height {
 			t.Fatalf("desk %d is not at second-floor height: %+v", i, desk)
 		}
+	}
+}
+
+// TestControlDirections 锁定操控方向约定：鼠标右移（yaw+）= 右转（机头朝 -X），
+// 鼠标上移（pitch+）= 抬头，E 键（roll+）= 右滚（右翼下沉）。
+func TestControlDirections(t *testing.T) {
+	data := loadData(t)
+	plane := data.PlaneByID("falcon")
+	run := func(input InputCommand, steps int) FlightBody {
+		body := CreateFlightBody(Vec3{0, 20, 0}, Vec3{0, 0, 0}, false)
+		body.Speed = plane.CruiseSpeed
+		for i := 0; i < steps; i++ {
+			AdvanceFlight(&body, input, plane, 1.0/60)
+		}
+		return body
+	}
+	right := run(InputCommand{Yaw: 1}, 60)
+	if f := ForwardFromQuat(right.Orientation); f[0] >= 0 {
+		t.Fatalf("yaw+ should turn right (toward -X), got forward %v", f)
+	}
+	left := run(InputCommand{Yaw: -1}, 60)
+	if f := ForwardFromQuat(left.Orientation); f[0] <= 0 {
+		t.Fatalf("yaw- should turn left (toward +X), got forward %v", f)
+	}
+	up := run(InputCommand{Pitch: 1}, 30)
+	if f := ForwardFromQuat(up.Orientation); f[1] <= 0 {
+		t.Fatalf("pitch+ should raise the nose, got forward %v", f)
+	}
+	bank := run(InputCommand{Roll: 1}, 40)
+	if u := UpFromQuat(bank.Orientation); u[0] >= 0 {
+		t.Fatalf("roll+ should bank right (up tilts toward -X), got up %v", u)
 	}
 }

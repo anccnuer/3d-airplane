@@ -37,6 +37,8 @@ type Session struct {
 	LastCollisionAt   int64
 	Score             int
 	Kills             int
+	KillStreak        int
+	BestStreak        int
 	Deaths            int
 	Damage            int
 }
@@ -64,6 +66,14 @@ type Room struct {
 	Events      []protocol.GameEvent
 	cancel      context.CancelFunc
 }
+
+// 房间状态常量。
+const (
+	StateLobby     = "lobby"
+	StateCountdown = "countdown"
+	StatePlaying   = "playing"
+	StateFinished  = "finished"
+)
 
 func (room *Room) publicInfo(now int64) protocol.RoomInfo {
 	players := make([]protocol.PublicPlayer, 0, len(room.Players))

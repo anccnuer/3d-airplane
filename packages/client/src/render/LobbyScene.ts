@@ -3,6 +3,7 @@ import { FreeCamera } from '@babylonjs/core/Cameras/freeCamera';
 import { Vector3 } from '@babylonjs/core/Maths/math.vector';
 import { applyDusk } from './SceneBuilder';
 import { spinPropellers, type Assets, type PlaneInstance } from './Assets';
+import type { GameMode } from './Engine';
 
 const ORBIT_CENTER = new Vector3(0, 4, -2);
 const ORBIT_RADIUS = 17.5;
@@ -17,22 +18,18 @@ interface Patrol {
   offset: number;
 }
 
-/** 大厅暮色环绕镜头 + 巡游战机，复用同一套 GLB 场景。 */
-export class LobbyScene {
+/** 大厅暮色环绕镜头 + 巡游战机，复用同一套 GLB 场景；由 AppEngine 统一驱动。 */
+export class LobbyScene implements GameMode {
   private readonly camera: FreeCamera;
   private readonly assets: Assets;
   private readonly patrols: Patrol[] = [];
   private preview: PlaneInstance | null = null;
   private previewMode = false;
   private readonly reducedMotion: boolean;
-  private frameId = 0;
-  private lastFrame = 0;
   private elapsed = 0;
-  private running = false;
   private visible = true;
   private readonly handleVisibility = (): void => {
     this.visible = !document.hidden;
-    if (this.visible && this.running) this.lastFrame = performance.now();
   };
 
   constructor(scene: Scene, assets: Assets) {
@@ -50,7 +47,7 @@ export class LobbyScene {
       { planeId: 'falcon', radiusX: 10, radiusZ: 12, speed: -0.22, offset: Math.PI }
     ]) {
       const instance = assets.createPlane(spec.planeId);
-      if (instance) this.patrols.push({ instance, ...spec });
+      if (instance) this.patrols.push({ ...spec, instance });
     }
     document.addEventListener('visibilitychange', this.handleVisibility);
     this.positionCamera(0);
@@ -72,20 +69,12 @@ export class LobbyScene {
     }
   }
 
-  start(): void {
-    if (this.running) return;
-    this.running = true;
-    this.lastFrame = performance.now();
-    if (this.reducedMotion) return;
-    this.frameId = requestAnimationFrame((now) => this.animate(now));
-  }
-
-  private animate(nowMs: number): void {
-    if (!this.running) return;
-    this.frameId = requestAnimationFrame((next) => this.animate(next));
+  update(dt: number): void {
     if (!this.visible) return;
-    const dt = Math.min((nowMs - this.lastFrame) / 1000, 0.05);
-    this.lastFrame = nowMs;
+    if (this.reducedMotion) {
+      this.positionCamera(this.elapsed);
+      return;
+    }
     this.elapsed += dt;
     if (this.previewMode && this.preview) {
       this.preview.root.rotation.y += dt * 0.5;
@@ -121,8 +110,6 @@ export class LobbyScene {
   }
 
   dispose(): void {
-    this.running = false;
-    cancelAnimationFrame(this.frameId);
     document.removeEventListener('visibilitychange', this.handleVisibility);
     for (const patrol of this.patrols) patrol.instance.dispose();
     this.patrols.length = 0;
